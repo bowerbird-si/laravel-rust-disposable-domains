@@ -1,0 +1,13 @@
+{
+    "name": "bowerbird-si/laravel-rust-disposable-domains-conformance",
+    "description": "The PHP oracle for laravel-rust-disposable-domains's conformance fixtures.",
+    "type": "project",
+    "license": "MIT",
+    "require": {
+        "php": "^8.4",
+        "propaganistas/laravel-disposable-email": "3.0.1"
+    },
+    "config": {
+        "sort-packages": true
+    }
+}

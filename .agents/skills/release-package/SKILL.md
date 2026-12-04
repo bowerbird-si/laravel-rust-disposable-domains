@@ -1,0 +1,128 @@
+---
+name: release-package
+description: >-
+  Release a bowerbird-si package to crates.io or as a Go module tag. Use when a maintainer has
+  decided to release. Covers setup, version and changelog, dispatch, trusted publishing, recovery,
+  attestations and the docs site update.
+---
+
+# Release a package
+
+A maintainer starts the release after the release PR is merged and CI is green. The
+`versioning` skill has the policy for bumps, backports, yanks and retractions.
+
+## 1. Set up once
+
+Run `scripts/kit release --setup` to check GitHub and crates.io. Add `--apply` to create the
+missing environment and rulesets. Run it again with repository admin access to check the
+effective settings.
+
+- The default `main` ruleset requires the GitHub Actions `kit / kit ci` check on the commit
+  being pushed, blocks force pushes and deletion, and has no bypass actors. Keep the
+  reviewed PR in the process when fast-forwarding a green commit. Setup reports classic
+  branch protection and ruleset settings, including any required reviews and bypass actors.
+  It also reports whether GitHub immutable releases are enabled when the API exposes it.
+
+- The `release` environment allows deployments from `main` only. It has no required reviewers.
+- The active tag ruleset blocks updates and deletions of release tags without bypass.
+  GitHub does not let the built-in Actions token bypass a tag creation restriction. Enforcing
+  automation-only creation requires an installed release app with a separate creation ruleset.
+- For a Go package, anyone with write access to the repository can publish a module version
+  by creating a tag. Grant write access only to people trusted to release.
+- On each existing Rust crate, configure Trusted Publishing for the repository owner and name,
+  the workflow filename `release.yml` and the environment `release`. Enable Trusted Publishing
+  Only. Confirm the configuration in the crate's settings.
+- Give every crate a GitHub team owner and two named owners with a recovery path.
+
+## 2. Prepare
+
+Check parity and README coverage claims for ports. For security-sensitive packages, update the
+threat model, run fuzz targets, and have the release candidate reviewed independently: a `review-port`
+audit and a security review, each by a maintainer or an agent that didn't author the changes. Record
+both on the release PR. If either finds something it can't settle, a maintainer decides before the
+release. Do an independent port or design
+review for a first release and for 1.0.
+
+Run `scripts/kit release` to see the proposed version and changelog. On the release branch,
+run `scripts/kit release --apply` to update the manifests and changelog. Review the draft,
+including **Breaking:** markers and before-and-after migration examples for breaking changes.
+In the same pull request:
+
+- set `[package] status` to `alpha`, `beta` or `stable` for the first release. The dated changelog
+  section triggers the `oss-check` requirement.
+- set `[readme] listed = true` if the package's listing on the docs site is approved, so the tagged
+  commit is one the site can list.
+- run `scripts/kit readme`.
+
+Open a pull request titled `chore(release): vX.Y.Z`. Fast-forward it to `main` after CI passes.
+
+## 3. Dispatch
+
+```sh
+gh workflow run release.yml --ref main -f version=X.Y.Z
+```
+
+- **Verify** checks the dispatched commit, manifests and dated changelog section. It runs
+  `kit ci` and enforces the required bump. Rust packages run `cargo publish --workspace --dry-run`
+  and verify the packaged archives. Go packages build a clean local consumer.
+- **Tag** uploads a receipt with the run attempt, commit and checked crate or module names.
+  Each annotated release tag points to the verified commit and records the receipt artifact ID
+  and ZIP SHA-256. Go submodules have their own tags. Use a module path suffix of `/vN` from
+  major version 2.
+- **Rust upload** sends the verified `.crate` bytes in dependency order using a short-lived
+  OIDC token after checking the tag receipt. **Go consumer** warms the public proxy and builds against the tagged modules
+  without replacements on a fresh read-only runner. The consumer allows about 30 minutes for
+  missing versions to become available through the public proxy.
+- **Finalize** creates the GitHub release from the changelog and attaches the attested
+  artifacts. The attestation subjects are the verified `.crate` files for Rust and the
+  `source-vX.Y.Z.tar.gz` archive for Go, created by `git archive` from the checked dispatch
+  commit on the finalize runner. Keep that commit at the tip of `main` until the run finishes.
+
+## 4. Bootstrap a new Rust crate
+
+The workflow claims the verified tag before uploading. A crate name that has yet to be
+published needs a short-lived `publish-new` token scoped to that name. Deliver the token
+in a mode-0600 file. Follow the [crates.io guide](https://crates.io/docs/trusted-publishing).
+
+Take `KIT_PIN` from `[kit].commit` in the package's `kit.toml` at the dispatched commit.
+Set `PACKAGE_DIR` to the absolute package checkout path and `TOKEN_FILE` to the absolute
+token file path. Set `VERSION` and `RUN_ID` to the dispatched version and GitHub Actions run ID.
+Run from outside the package with `KIT_HOME` unset.
+
+```sh
+KIT_DIR=$(mktemp -d)
+git clone --no-checkout https://github.com/bowerbird-si/package-kit.git "$KIT_DIR" &&
+git -C "$KIT_DIR" checkout --detach "$KIT_PIN" &&
+[ "$(git -C "$KIT_DIR" rev-parse HEAD)" = "$KIT_PIN" ] &&
+python3 -I "$KIT_DIR/bin/kit" --root "$PACKAGE_DIR" release bootstrap \
+  --version "$VERSION" --run-id "$RUN_ID" --token-file "$TOKEN_FILE"
+```
+
+Bootstrap downloads the exact receipt named by the annotated tag and checks its ZIP
+digest against the tag. It checks that Verify and Tag succeeded in the run attempt recorded
+in the receipt and verifies the approved crate names and archive bytes before opening the
+token file. Pass `--artifacts DIRECTORY` to use a local copy of the crate
+bundle. For a mixed workspace, bootstrap publishes new crates whose dependencies are
+available. The workflow uploads existing crates with their trusted publishers. Alternate
+bootstrap and workflow retries if dependencies cross between the two groups. Configure
+Trusted Publishing for each new crate, enable Trusted Publishing Only and revoke the
+bootstrap token. Re-run the workflow to finish publishing.
+
+## 5. Resume and check
+
+Use **Re-run all jobs** before a tag is claimed if Verify and Tag ran in different attempts.
+Once a tag exists, it can only be reused with the same commit, receipt ID and digest. Bootstrap
+new crates from the original run. Use **Re-run failed jobs** after bootstrap to retain the
+successful Verify and Tag outputs for downstream retries or further bootstrap passes. Prepare a new version if the
+tag's receipt expires or is deleted.
+If a crate uploaded and the GitHub release has yet to finalize, a retry skips that crate
+after the index confirms the checksum and the version is available. Finalize can resume a
+draft with matching notes and assets.
+
+Check an unexpected checksum, tag or newer `main` before further release work. Fix a bad
+release with a new version.
+
+Check crates.io and docs.rs or pkg.go.dev. Update the supported lines and dates in
+`SECURITY.md` for a breaking release. Update the pinned commit and status in the docs site
+catalogue. Ports that cover about 75% of their upstream package can be listed on the community
+port tracker.

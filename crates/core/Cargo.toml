@@ -1,0 +1,23 @@
+[package]
+name = "laravel-rust-disposable-domains-core"
+description = "Rust port of propaganistas/laravel-disposable-email: disposable email domain matching with updatable domain lists, whitelist, blacklist and optional MX inspection. No framework dependency. Community package, not affiliated with Laravel."
+documentation = "https://docs.rs/laravel-rust-disposable-domains-core"
+keywords = ["laravel", "disposable", "email", "validation", "propaganistas"]
+categories = ["web-programming", "email"]
+readme = "README.md"
+include = ["src/**", "data/**", "README.md", "LICENSE", "NOTICE", "Cargo.toml"]
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+authors.workspace = true
+
+[features]
+default = ["bundled-domains"]
+## Ships the domain list bundled by propaganistas/laravel-disposable-email 3.0.1 (about 670 KB, gzipped).
+bundled-domains = []
+
+[lints]
+workspace = true
