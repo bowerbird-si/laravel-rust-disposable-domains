@@ -1,0 +1,157 @@
+{
+  "group": "validation",
+  "cases": [
+    {
+      "id": "validation-string-rule-clean",
+      "ability": "disposable.rule.string_alias",
+      "op": "validate",
+      "rule": "indisposable",
+      "value": "example@gmail.com"
+    },
+    {
+      "id": "validation-string-rule-disposable",
+      "ability": "disposable.rule.string_alias",
+      "op": "validate",
+      "rule": "indisposable",
+      "value": "example@yopmail.com"
+    },
+    {
+      "id": "validation-rule-object-clean",
+      "ability": "disposable.rule.validate",
+      "op": "validate",
+      "rule_object": true,
+      "value": "example@gmail.com"
+    },
+    {
+      "id": "validation-rule-object-disposable-default-message",
+      "ability": "disposable.rule.message",
+      "op": "validate",
+      "rule_object": true,
+      "value": "example@yopmail.com"
+    },
+    {
+      "id": "validation-rule-object-disposable-translated-message",
+      "ability": "disposable.rule.message",
+      "op": "validate",
+      "rule_object": true,
+      "translation": "Disposable email addresses are not allowed.",
+      "value": "example@yopmail.com"
+    },
+    {
+      "id": "validation-non-email-string-fails-email-rule",
+      "ability": "disposable.rule.email_check",
+      "op": "validate",
+      "rule_object": true,
+      "value": "not-an-email"
+    },
+    {
+      "id": "validation-array-value-fails-email-rule",
+      "ability": "disposable.rule.email_check",
+      "op": "validate",
+      "rule_object": true,
+      "value": ["array-value"]
+    },
+    {
+      "id": "validation-integer-value-fails-email-rule",
+      "ability": "disposable.rule.email_check",
+      "op": "validate",
+      "rule_object": true,
+      "value": 12345
+    },
+    {
+      "id": "validation-trailing-dot-fails-email-rule",
+      "ability": "disposable.rule.email_check",
+      "op": "validate",
+      "rule_object": true,
+      "value": "example@yopmail.com."
+    },
+    {
+      "id": "validation-empty-string-non-implicit",
+      "ability": "disposable.rule.validate",
+      "op": "validate",
+      "rule_object": true,
+      "value": ""
+    },
+    {
+      "id": "validation-null-with-nullable",
+      "ability": "disposable.rule.validate",
+      "op": "validate",
+      "rule_object": true,
+      "nullable": true,
+      "value": null
+    },
+    {
+      "id": "validation-missing-field-non-implicit",
+      "ability": "disposable.rule.validate",
+      "op": "validate",
+      "rule_object": true,
+      "omit_field": true
+    },
+    {
+      "id": "validation-inline-mx-off-passes-front-domain",
+      "ability": "disposable.rule.mx",
+      "op": "validate",
+      "rule": "indisposable",
+      "value": "user@front-domain.example",
+      "mx_records": {
+        "front-domain.example": [
+          {"type": "MX", "target": "mail.mailinator.com", "pri": 10}
+        ]
+      }
+    },
+    {
+      "id": "validation-inline-mx-on-rejects-front-domain",
+      "ability": "disposable.rule.mx",
+      "op": "validate",
+      "rule": "indisposable:mx",
+      "value": "user@front-domain.example",
+      "mx_records": {
+        "front-domain.example": [
+          {"type": "MX", "target": "mail.mailinator.com", "pri": 10}
+        ]
+      }
+    },
+    {
+      "id": "validation-inline-mx-uppercase-param",
+      "ability": "disposable.rule.mx",
+      "op": "validate",
+      "rule": "indisposable:MX",
+      "value": "user@front-domain.example",
+      "mx_records": {
+        "front-domain.example": [
+          {"type": "MX", "target": "mail.mailinator.com", "pri": 10}
+        ]
+      }
+    },
+    {
+      "id": "validation-inline-mx-clean-passes",
+      "ability": "disposable.rule.mx",
+      "op": "validate",
+      "rule": "indisposable:mx",
+      "value": "user@legitimate-company.example",
+      "mx_records": {
+        "legitimate-company.example": [
+          {"type": "MX", "target": "gmail-smtp-in.l.google.com", "pri": 5}
+        ]
+      }
+    },
+    {
+      "id": "validation-rule-object-inspect-mx-records",
+      "ability": "disposable.rule.mx",
+      "op": "validate",
+      "rule_object": true,
+      "inspect_mx": true,
+      "value": "user@front-domain.example",
+      "mx_records": {
+        "front-domain.example": [
+          {"type": "MX", "target": "mail.mailinator.com", "pri": 10}
+        ]
+      }
+    },
+    {
+      "id": "validation-rule-set-parameters-variants",
+      "ability": "disposable.rule.parameters",
+      "op": "rule_set_parameters"
+    }
+  ]
+}

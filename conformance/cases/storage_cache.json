@@ -1,0 +1,77 @@
+{
+  "group": "storage_cache",
+  "cases": [
+    {
+      "id": "storage-load-precedence-over-bundled",
+      "ability": "disposable.storage.load",
+      "op": "storage_load_precedence",
+      "storage_domains": ["custom-storage.example"]
+    },
+    {
+      "id": "storage-save-writes-file-and-evicts-cache",
+      "ability": "disposable.storage.save",
+      "op": "storage_save_evicts_cache",
+      "initial_cache": ["cached.example"],
+      "save_domains": ["saved.example", "second.example"]
+    },
+    {
+      "id": "storage-flush-removes-existing-file",
+      "ability": "disposable.storage.flush",
+      "op": "storage_flush_existing"
+    },
+    {
+      "id": "storage-flush-missing-is-noop",
+      "ability": "disposable.storage.flush",
+      "op": "storage_flush_missing"
+    },
+    {
+      "id": "cache-load-precedence-over-storage",
+      "ability": "disposable.cache.load",
+      "op": "cache_load_precedence",
+      "cache_domains": ["cached-only.example"],
+      "storage_domains": ["storage-only.example"]
+    },
+    {
+      "id": "cache-disabled-skips-cache",
+      "ability": "disposable.config.cache_enabled",
+      "op": "cache_disabled"
+    },
+    {
+      "id": "cache-save-and-flush",
+      "ability": "disposable.cache.save",
+      "op": "cache_save_and_flush",
+      "domains": ["one.example", "two.example"]
+    },
+    {
+      "id": "cache-invalid-string-recovered",
+      "ability": "disposable.cache.invalid_recovery",
+      "op": "cache_invalid_recovery",
+      "invalid_value": "not-an-array",
+      "storage_domains": ["recovered.example"]
+    },
+    {
+      "id": "cache-empty-array-recovered",
+      "ability": "disposable.cache.invalid_recovery",
+      "op": "cache_invalid_recovery",
+      "invalid_value": [],
+      "storage_domains": ["recovered-empty.example"]
+    },
+    {
+      "id": "cache-whitelist-bypassed-when-cached",
+      "ability": "disposable.domains.bootstrap",
+      "op": "cache_whitelist_bypass",
+      "cache_domains": ["yopmail.com", "mailinator.com"],
+      "whitelist": ["yopmail.com"]
+    },
+    {
+      "id": "cache-named-store",
+      "ability": "disposable.config.cache_store",
+      "op": "cache_named_store"
+    },
+    {
+      "id": "storage-corrupt-json-error",
+      "ability": "disposable.storage.load",
+      "op": "storage_corrupt_json"
+    }
+  ]
+}

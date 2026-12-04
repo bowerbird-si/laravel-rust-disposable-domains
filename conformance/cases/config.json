@@ -1,0 +1,60 @@
+{
+  "group": "config",
+  "cases": [
+    {
+      "id": "config-defaults",
+      "ability": "disposable.config.sources",
+      "op": "config_defaults"
+    },
+    {
+      "id": "config-provider-binding",
+      "ability": "disposable.container.binding",
+      "op": "provider_binding"
+    },
+    {
+      "id": "config-facade-resolution",
+      "ability": "disposable.facade",
+      "op": "facade_check",
+      "email": "example@yopmail.com"
+    },
+    {
+      "id": "config-accessors-storage-path",
+      "ability": "disposable.storage.set_path",
+      "op": "accessor_storage_path",
+      "new_path": "custom/path.json"
+    },
+    {
+      "id": "config-accessors-cache-key",
+      "ability": "disposable.cache.set_key",
+      "op": "accessor_cache_key",
+      "new_key": "custom:domains"
+    },
+    {
+      "id": "config-accessors-whitelist",
+      "ability": "disposable.domains.set_whitelist",
+      "op": "accessor_whitelist",
+      "whitelist": ["yopmail.com", "example.org"]
+    },
+    {
+      "id": "config-accessors-include-subdomains",
+      "ability": "disposable.domains.set_include_subdomains",
+      "op": "accessor_include_subdomains",
+      "value": true
+    },
+    {
+      "id": "config-construct-null-cache",
+      "ability": "disposable.domains.construct",
+      "op": "construct_null_cache"
+    },
+    {
+      "id": "config-provider-publish-tag",
+      "ability": "disposable.provider.publish_config",
+      "op": "provider_publish_paths"
+    },
+    {
+      "id": "config-provider-composer-discovery",
+      "ability": "disposable.provider.discovery",
+      "op": "composer_discovery"
+    }
+  ]
+}

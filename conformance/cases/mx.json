@@ -1,0 +1,133 @@
+{
+  "group": "mx",
+  "cases": [
+    {
+      "id": "mx-front-domain-matches-mx-subdomain-with-include-subdomains-false",
+      "ability": "disposable.domains.mx_inspection",
+      "op": "check_mx",
+      "email": "user@front-domain.example",
+      "include_subdomains": false,
+      "mx_records": {
+        "front-domain.example": [
+          {"type": "MX", "target": "mx.yopmail.com", "pri": 10}
+        ]
+      }
+    },
+    {
+      "id": "mx-front-domain-matches-mx-exact",
+      "ability": "disposable.domains.mx_inspection",
+      "op": "check_mx",
+      "email": "user@front-exact.example",
+      "include_subdomains": false,
+      "mx_records": {
+        "front-exact.example": [
+          {"type": "MX", "target": "yopmail.com", "pri": 10}
+        ]
+      }
+    },
+    {
+      "id": "mx-uppercase-and-trailing-dot",
+      "ability": "disposable.domains.mx_inspection",
+      "op": "check_mx",
+      "email": "user@front-upper.example",
+      "include_subdomains": false,
+      "mx_records": {
+        "front-upper.example": [
+          {"type": "MX", "target": "MAIL.YOPMAIL.COM.", "pri": 10}
+        ]
+      }
+    },
+    {
+      "id": "mx-clean-target-passes",
+      "ability": "disposable.domains.mx_inspection",
+      "op": "check_mx",
+      "email": "user@legitimate-company.example",
+      "include_subdomains": false,
+      "mx_records": {
+        "legitimate-company.example": [
+          {"type": "MX", "target": "gmail-smtp-in.l.google.com.", "pri": 5}
+        ]
+      }
+    },
+    {
+      "id": "mx-label-boundary-no-false-positive",
+      "ability": "disposable.domains.mx_inspection",
+      "op": "check_mx",
+      "email": "user@not-disposable-mx.example",
+      "include_subdomains": false,
+      "mx_records": {
+        "not-disposable-mx.example": [
+          {"type": "MX", "target": "notyopmail.com", "pri": 10}
+        ]
+      }
+    },
+    {
+      "id": "mx-ignores-non-mx-and-empty-targets",
+      "ability": "disposable.domains.mx_inspection",
+      "op": "check_mx",
+      "email": "user@mixed-records.example",
+      "include_subdomains": false,
+      "mx_records": {
+        "mixed-records.example": [
+          {"type": "A", "target": "yopmail.com"},
+          {"type": "MX", "target": ""},
+          {"type": "MX", "pri": 10},
+          {"type": "MX", "target": "."}
+        ]
+      }
+    },
+    {
+      "id": "mx-empty-records-passes",
+      "ability": "disposable.domains.mx_inspection",
+      "op": "check_mx",
+      "email": "user@no-mx.example",
+      "include_subdomains": false,
+      "mx_records": {
+        "no-mx.example": []
+      }
+    },
+    {
+      "id": "mx-same-host-as-email-domain-include-subdomains-false",
+      "ability": "disposable.domains.mx_inspection",
+      "op": "check_mx",
+      "email": "user@subdomain.mailinator.com",
+      "include_subdomains": false,
+      "mx_records": {
+        "subdomain.mailinator.com": [
+          {"type": "MX", "target": "subdomain.mailinator.com.", "pri": 10}
+        ]
+      }
+    },
+    {
+      "id": "mx-whitelisted-email-with-disposable-mx",
+      "ability": "disposable.domains.mx_inspection",
+      "op": "check_mx",
+      "email": "user@yopmail.com",
+      "whitelist": ["yopmail.com"],
+      "include_subdomains": false,
+      "mx_records": {
+        "yopmail.com": [
+          {"type": "MX", "target": "mx.mailinator.com.", "pri": 10}
+        ]
+      }
+    },
+    {
+      "id": "mx-memoization-and-resolver-reset",
+      "ability": "disposable.domains.mx_memoization",
+      "op": "mx_memoization"
+    },
+    {
+      "id": "mx-resolver-override",
+      "ability": "disposable.domains.mx_resolver",
+      "op": "check_mx",
+      "email": "user@custom-resolver.example",
+      "include_subdomains": false,
+      "mx_records": {
+        "custom-resolver.example": [
+          {"type": "MX", "target": "mx1.clean.example", "pri": 5},
+          {"type": "MX", "target": "mx2.mailinator.com", "pri": 20}
+        ]
+      }
+    }
+  ]
+}

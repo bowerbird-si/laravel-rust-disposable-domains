@@ -1,0 +1,120 @@
+{
+  "group": "fetcher_command",
+  "cases": [
+    {
+      "id": "fetcher-default-valid-local",
+      "ability": "disposable.fetcher.default",
+      "op": "fetcher_default",
+      "source": "sources/source_a.json"
+    },
+    {
+      "id": "fetcher-default-null-url",
+      "ability": "disposable.fetcher.default",
+      "op": "fetcher_default",
+      "source": null
+    },
+    {
+      "id": "fetcher-default-empty-url",
+      "ability": "disposable.fetcher.default",
+      "op": "fetcher_default",
+      "source": ""
+    },
+    {
+      "id": "fetcher-default-missing-file",
+      "ability": "disposable.fetcher.default",
+      "op": "fetcher_default",
+      "source": "sources/does_not_exist.json"
+    },
+    {
+      "id": "fetcher-default-invalid-json",
+      "ability": "disposable.fetcher.default",
+      "op": "fetcher_default",
+      "source": "sources/invalid.json"
+    },
+    {
+      "id": "fetcher-default-empty-array",
+      "ability": "disposable.fetcher.default",
+      "op": "fetcher_default",
+      "source": "sources/empty.json"
+    },
+    {
+      "id": "fetcher-default-json-object",
+      "ability": "disposable.fetcher.default",
+      "op": "fetcher_default",
+      "source": "sources/object.json"
+    },
+    {
+      "id": "fetcher-default-mixed-array",
+      "ability": "disposable.fetcher.default",
+      "op": "fetcher_default",
+      "source": "sources/mixed_types.json"
+    },
+    {
+      "id": "command-update-single-source",
+      "ability": "disposable.command.update",
+      "op": "command_update",
+      "sources": ["sources/source_a.json"]
+    },
+    {
+      "id": "command-update-overwrites-existing-storage",
+      "ability": "disposable.command.update",
+      "op": "command_update",
+      "initial_storage": ["old.example"],
+      "sources": ["sources/source_a.json"]
+    },
+    {
+      "id": "command-update-multiple-sources-merged",
+      "ability": "disposable.command.update_multi_source",
+      "op": "command_update",
+      "sources": ["sources/source_a.json", "sources/source_b.json"]
+    },
+    {
+      "id": "command-update-empty-sources-no-legacy",
+      "ability": "disposable.command.update",
+      "op": "command_update",
+      "sources": []
+    },
+    {
+      "id": "command-update-non-array-sources-fails",
+      "ability": "disposable.command.update",
+      "op": "command_update",
+      "sources": "not-an-array"
+    },
+    {
+      "id": "command-update-legacy-source-fallback",
+      "ability": "disposable.config.source_legacy",
+      "op": "command_update",
+      "sources": null,
+      "legacy_source": "sources/source_a.json"
+    },
+    {
+      "id": "command-update-custom-fetcher",
+      "ability": "disposable.fetcher.contract",
+      "op": "command_update",
+      "fetcher": "custom",
+      "sources": ["custom-one.example", "custom-two.example"]
+    },
+    {
+      "id": "command-update-invalid-fetcher-fails",
+      "ability": "disposable.config.fetcher",
+      "op": "command_update",
+      "initial_storage": ["keep.example"],
+      "fetcher": "invalid",
+      "sources": ["ignored.example"]
+    },
+    {
+      "id": "command-update-fetch-failure-preserves-storage",
+      "ability": "disposable.command.update_failure_preserves_storage",
+      "op": "command_update",
+      "initial_storage": ["keep.example"],
+      "sources": [null]
+    },
+    {
+      "id": "command-update-unwritable-storage-fails",
+      "ability": "disposable.command.update_failure_preserves_storage",
+      "op": "command_update",
+      "unwritable_storage": true,
+      "sources": ["sources/source_a.json"]
+    }
+  ]
+}

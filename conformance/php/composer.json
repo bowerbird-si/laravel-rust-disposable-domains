@@ -1,13 +1,16 @@
 {
     "name": "bowerbird-si/laravel-rust-disposable-domains-conformance",
-    "description": "The PHP oracle for laravel-rust-disposable-domains's conformance fixtures.",
+    "description": "Generates the PHP parity fixtures for laravel-rust-disposable-domains (and its Go sibling) from propaganistas/laravel-disposable-email 3.0.1.",
     "type": "project",
     "license": "MIT",
     "require": {
-        "php": "^8.4",
+        "php": "^8.5",
+        "laravel/framework": "13.45.0",
+        "orchestra/testbench": "^11.0",
         "propaganistas/laravel-disposable-email": "3.0.1"
     },
     "config": {
-        "sort-packages": true
+        "sort-packages": true,
+        "platform-check": false
     }
 }
