@@ -1,8 +1,10 @@
 # laravel-rust-disposable-domains
 
-TODO: one sentence on what laravel-rust-disposable-domains does.
+Disposable email domain validation for Laravel for Rust: the `Indisposable` rule, backed by a domain
+list that ships with the package and that `disposable:update` refreshes, with a whitelist, a blacklist
+and optional MX inspection. A Rust port of propaganistas/laravel-disposable-email.
 
-This package follows the bowerbird-si [package standards](https://github.com/bowerbird-si/package-kit/blob/2c46fa4223b5a55d5695d8b41f61aa0ada41ef6c/STANDARDS.md)
+This package follows the bowerbird-si [package standards](https://github.com/bowerbird-si/package-kit/blob/1f7f588764c914e6abf4422ffcd0aca848cf0b9d/STANDARDS.md)
 at the kit commit pinned in `kit.toml`. The skills in `.agents/skills/` teach the workflows; read the
 matching one before you start:
 
@@ -39,7 +41,8 @@ matching one before you start:
 
 | Path | What |
 | --- | --- |
-| `crates/laravel-rust-disposable-domains/` | The crate |
+| `crates/core/` | `laravel-rust-disposable-domains-core`, the framework-free core |
+| `crates/laravel/` | `laravel-rust-disposable-domains`, the Laravel for Rust adapter |
 | `docs/` | User documentation, published on oss.bowerbird.si |
 | `design/` | Specs, decisions, threat model |
 | `conformance/` | The PHP oracle |

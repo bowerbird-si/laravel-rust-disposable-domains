@@ -24,6 +24,14 @@ effective settings.
   It also reports whether GitHub immutable releases are enabled when the API exposes it.
 
 - The `release` environment allows deployments from `main` only. It has no required reviewers.
+  Release runs don't check this, so run setup again after changing or recreating the environment.
+- If the repository or organisation limits which actions may run, every action and reusable
+  workflow the package's workflows use must be allowed, including those inside the kit's reusable
+  workflow, at the exact pinned commit when the policy lists commits. A workflow that uses a blocked
+  action fails at startup, before any job runs: `release.yml` can't release, and CI can't report its
+  required check. Setup checks this and prints each missing entry; ask the administrator who controls
+  the effective policy to add it. When `kit upgrade` changes a pinned action, the kit's changelog says
+  so: update the allowlist before the next release.
 - The active tag ruleset blocks updates and deletions of release tags without bypass.
   GitHub does not let the built-in Actions token bypass a tag creation restriction. Enforcing
   automation-only creation requires an installed release app with a separate creation ruleset.
@@ -110,6 +118,9 @@ bootstrap token. Re-run the workflow to finish publishing.
 
 ## 5. Resume and check
 
+Merge nothing to `main` from dispatch until the release finishes: every job checks `main` against the
+verified commit. If `main` moved anyway after the tag, finish with recovery (below).
+
 Use **Re-run all jobs** before a tag is claimed if Verify and Tag ran in different attempts.
 Once a tag exists, it can only be reused with the same commit, receipt ID and digest. Bootstrap
 new crates from the original run. Use **Re-run failed jobs** after bootstrap to retain the
@@ -124,5 +135,51 @@ release with a new version.
 
 Check crates.io and docs.rs or pkg.go.dev. Update the supported lines and dates in
 `SECURITY.md` for a breaking release. Update the pinned commit and status in the docs site
-catalogue. Ports that cover about 75% of their upstream package can be listed on the community
-port tracker.
+catalogue. When a port covers about 75% of its upstream package, a maintainer adds the community
+port tracker entry; don't open that pull request from a package session.
+
+
+## Recover a stopped release
+
+Use recovery when the tagged commit is in the current `main` history, every package version
+is published, and the GitHub release is missing. If `release.yml` lacks the `recover` input,
+run the newer kit's `bin/kit upgrade` from the package directory and merge the changes to
+`main`. Then run:
+
+```sh
+gh workflow run release.yml --ref main -f version=X.Y.Z -f recover=true
+```
+
+Recovery needs the original run's tag receipt. Rust also needs the retained verified crate
+bundle and matching registry checksums. Go needs all recorded module versions on the public proxy.
+Each version must resolve to the tagged commit, using the proxy origin or, when origin fields
+are missing, the checksum database's module ZIP hash. The clean consumer must also build.
+
+Recovery creates no tags and uploads no packages. It stops if the GitHub release is a draft or
+prerelease. A published stable release with matching notes and assets is a no-op after GitHub CLI
+verifies provenance for every asset digest. It accepts SLSA build provenance for the tagged commit
+or recovery provenance that matches the original receipt. An empty attestation lookup or a missing
+matching statement reports the asset name and digest. A verifier failure or timeout reports that
+provenance could not be verified and leaves recovery incomplete.
+
+For a release finalized by recovery, verify each downloaded asset as follows, replacing
+`OWNER/REPO` and `ASSET`. It carries a recovery statement, not SLSA build provenance, so a plain
+`gh attestation verify` without `--predicate-type` reports that no attestations were found:
+
+```sh
+gh attestation verify ASSET --repo OWNER/REPO \
+  --cert-identity https://github.com/OWNER/REPO/.github/workflows/release.yml@refs/heads/main \
+  --source-ref refs/heads/main \
+  --predicate-type https://github.com/bowerbird-si/package-kit/attestations/release-recovery/v1 \
+  --format json
+```
+
+In the verified statement's predicate, compare `source.repository`, `source.commit` and `tag`
+with the annotated release tag. Check `verification.run_id` and `verification.run_attempt`
+against the original Verify and Tag jobs, and `verification.receipt` against the artifact ID
+and ZIP SHA-256 in the tag message. Compare `signer.commit` with
+`verificationResult.signature.certificate.buildSignerDigest` and `sourceRepositoryDigest`
+from the same certificate. That commit is the recovery dispatch on `main`. The predicate's
+`source.commit` can differ and must be an ancestor of the signer commit. In a checkout with
+full history, check this with `git merge-base --is-ancestor SOURCE_COMMIT SIGNER_COMMIT`.
+Normal releases continue to use SLSA build provenance.

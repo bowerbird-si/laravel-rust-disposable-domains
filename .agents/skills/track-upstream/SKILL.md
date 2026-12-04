@@ -8,20 +8,28 @@ description: >-
 
 # Track a new upstream release
 
-## 1. Read the release
+## 1. Check the licence, then read the release
 
-Read the upstream changelog and the diff between the pinned commit and the new release. List what
-changed: new abilities, changed behaviour, removed abilities, changed defaults.
+First check the licence of the new release (Packagist and the licence files at its commit), before
+anyone reads its code. If it changed, the rules in `STANDARDS.md` section 2 apply to the new version
+before anything else: a port that may no longer translate code becomes an independent implementation.
+
+Then read the upstream changelog and the diff between the pinned commit and the new release. List what
+changed: new abilities, changed behaviour, removed abilities, changed defaults. For an independent
+implementation (the `port-package` skill), only the spec writer reads the diff; it updates
+`design/SPEC.md` and the cases, and the implementer gets only those changes.
 
 If your port **follows** another port's fixtures (`[fixtures] source` points at another repository),
-don't re-pin or regenerate: wait for the owner, then move `source` to the owner's new commit, run
-`scripts/kit parity sync`, run your tests and continue at step 4.
+don't re-pin or regenerate: wait for the owner, then copy the owner's `[upstream]` package, version,
+commit and licence into your `parity.toml`, move `source` to the owner's new commit, run
+`scripts/kit parity sync`, run your tests and continue at step 4. Sync fails while `[upstream]` differs
+from the owner's.
 
 ## 2. Re-pin (the fixture owner)
 
 1. Update `conformance/php/composer.json` and run `composer update` for the package, in the pinned
    image, so the lock file pins the new version.
-2. Update `[upstream]` in `parity.toml`: version and full commit SHA.
+2. Update `[upstream]` in `parity.toml`: version, full commit SHA and, if it changed, the licence.
 
 ## 3. Regenerate and triage
 
