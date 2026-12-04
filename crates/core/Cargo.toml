@@ -17,7 +17,23 @@ authors.workspace = true
 [features]
 default = ["bundled-domains"]
 ## Ships the domain list bundled by propaganistas/laravel-disposable-email 3.0.1 (about 670 KB, gzipped).
-bundled-domains = []
+bundled-domains = ["dep:flate2"]
+## Adds [`HickoryMxResolver`], which reads MX records with the operating system's DNS configuration.
+hickory = ["dep:hickory-resolver", "dep:tokio"]
+
+[dependencies]
+flate2 = { version = "1", default-features = false, features = ["rust_backend"], optional = true }
+hickory-resolver = { version = "0.26", default-features = false, features = ["tokio", "system-config"], optional = true }
+idna = "1"
+serde_json = "1"
+thiserror = "2"
+tokio = { version = "1", default-features = false, features = ["time"], optional = true }
+tracing = "0.1"
+url = "2"
+
+[dev-dependencies]
+sha2 = "0.10"
+tokio = { version = "1", default-features = false, features = ["macros", "rt"] }
 
 [lints]
 workspace = true

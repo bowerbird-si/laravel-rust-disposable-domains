@@ -8,4 +8,9 @@ versioning rules: while the version is `0.x`, a minor release may break, a patch
 
 ### Added
 
-- The package scaffold.
+- The package scaffold, with the domain list bundled by propaganistas/laravel-disposable-email 3.0.1
+  (109,388 domains) generated from the upstream file.
+- `laravel-rust-disposable-domains-core`, the framework-free core: domain normalisation, the `Domains`
+  list, matching with whitelist, blacklist and subdomains, MX inspection behind an `MxResolver` trait
+  (`hickory-resolver` with the `hickory` feature), the storage file, and updates from `https` URLs and
+  files through a `Fetcher` trait.
