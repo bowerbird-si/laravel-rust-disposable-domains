@@ -28,6 +28,11 @@ impl Scratch {
         self.0.join("disposable_domains.json")
     }
 
+    /// The scratch directory itself.
+    pub fn path(&self) -> &std::path::Path {
+        &self.0
+    }
+
     /// A file with `contents` in the scratch directory, as a path for the sources.
     pub fn file(&self, name: &str, contents: &str) -> String {
         let path = self.0.join(name);
@@ -42,15 +47,22 @@ impl Drop for Scratch {
     }
 }
 
-/// An application with `provider` and its storage file in `scratch`. Add environment variables
-/// and routes, then call `create`.
+/// An application with `provider` and its storage file in `scratch`. Its sources point at a file
+/// that does not exist, so nothing reaches the network unless a test sets its own sources. Add
+/// environment variables and routes, then call `create`.
 pub fn configure(scratch: &Scratch, provider: DisposableDomainsServiceProvider) -> ApplicationBuilder {
     Application::configure()
         .for_testing(env!("CARGO_MANIFEST_DIR"))
-        .with_envs([(
-            "DISPOSABLE_EMAIL_STORAGE",
-            scratch.storage().display().to_string(),
-        )])
+        .with_envs([
+            (
+                "DISPOSABLE_EMAIL_STORAGE",
+                scratch.storage().display().to_string(),
+            ),
+            (
+                "DISPOSABLE_EMAIL_SOURCES",
+                "/nonexistent/laravel-rust-disposable-domains-test-list.json".to_owned(),
+            ),
+        ])
         .with_providers(move |providers| {
             providers.add(provider);
         })

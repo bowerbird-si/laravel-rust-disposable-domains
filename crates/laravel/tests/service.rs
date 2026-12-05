@@ -9,7 +9,7 @@ use std::time::Duration;
 use common::Scratch;
 use laravel_rust_disposable_domains::{
     DEFAULT_SOURCE, DisposableDomains, DisposableDomainsConfig, DisposableDomainsServiceProvider, Domains,
-    ListSource, SourceError, refresh,
+    ListSource, SourceError, cache_key, flush_cache, flush_storage, publish, refresh, reload,
 };
 use serde_json::json;
 
@@ -26,7 +26,10 @@ async fn starts_with_the_bundled_list_and_phps_settings() {
     let app = application(&scratch);
     let config = app.config().section::<DisposableDomainsConfig>();
 
-    assert_eq!(config.sources, [DEFAULT_SOURCE]);
+    assert_eq!(
+        DisposableDomainsConfig::from_env(&laravel::config::Env::default()).sources,
+        [DEFAULT_SOURCE]
+    );
     assert!(config.cache_enabled && !config.include_subdomains);
     let domains = app.resolve::<DisposableDomains>().await;
     assert_eq!(domains.list_source(), ListSource::Bundled);
@@ -110,7 +113,7 @@ async fn settings_the_package_cannot_work_with_stop_the_application() {
 }
 
 /// Puts a cached list and its stamp in the cache, as another process published them.
-async fn publish(updated_at: i64, domains: &[&str]) {
+async fn cached_list(updated_at: i64, domains: &[&str]) {
     laravel::cache::put(KEY, json!({ "updated_at": updated_at, "domains": domains }), DAY)
         .await
         .unwrap();
@@ -129,7 +132,7 @@ async fn a_newer_list_in_the_cache_is_used_from_the_start() {
     let app = application(&scratch);
     app.scope(|| async {
         // Another process published a list a little after the bundled one.
-        publish(
+        cached_list(
             laravel_rust_disposable_domains::bundled::UPDATED_AT + 60,
             &["cached.example"],
         )
@@ -148,7 +151,7 @@ async fn an_older_cached_list_loses_and_a_value_that_is_no_list_is_forgotten() {
     let scratch = Scratch::new();
     let app = application(&scratch);
     app.scope(|| async {
-        publish(
+        cached_list(
             laravel_rust_disposable_domains::bundled::UPDATED_AT - 60,
             &["old.example"],
         )
@@ -182,7 +185,7 @@ async fn a_list_another_process_published_is_taken_over_by_the_reload() {
         assert_eq!(domains.list_source(), ListSource::Bundled);
 
         // Another process published a newer list with its stamp.
-        publish(domains.updated_at().unwrap() + 120, &["published.example"]).await;
+        cached_list(domains.updated_at().unwrap() + 120, &["published.example"]).await;
         refresh(&domains, &config).await.unwrap();
         assert_eq!(domains.list_source(), ListSource::Cache);
         assert!(domains.is_disposable("someone@published.example"));
@@ -202,7 +205,7 @@ async fn a_stored_list_newer_than_the_cached_one_is_published_by_the_reload() {
         assert!(domains.refresh().unwrap());
 
         // The cache still holds an older list, as after a failed publish.
-        publish(1, &["old.example"]).await;
+        cached_list(1, &["old.example"]).await;
         refresh(&domains, app.config().section::<DisposableDomainsConfig>())
             .await
             .unwrap();
@@ -245,4 +248,47 @@ async fn sources_that_cannot_be_used_are_reported() {
     assert_eq!(config.sources().unwrap().len(), 2);
     config.sources = vec!["lists.json".to_owned()];
     assert!(matches!(config.sources(), Err(SourceError::RelativePath(_))));
+}
+
+/// PHP's `saveToStorage`, `flushStorage`, `bootstrap`, `saveToCache` and `flushCache`.
+#[laravel::test]
+async fn the_storage_and_cache_helpers_do_what_phps_methods_do() {
+    let scratch = Scratch::new();
+    let app = application(&scratch);
+    app.scope(|| async {
+        let domains = app.resolve::<DisposableDomains>().await;
+        let config = app.config().section::<DisposableDomainsConfig>().clone();
+        assert_eq!(cache_key(), "disposable_email:domains");
+
+        // `saveToStorage`, then `flushStorage`: the file goes and the list in effect stays.
+        let now = laravel::now().timestamp().as_second();
+        assert!(domains.save(&Domains::new(["stored.example"]), now).unwrap());
+        assert!(domains.storage_file_exists());
+        flush_storage().await.unwrap();
+        assert!(!scratch.storage().exists() && !domains.storage_file_exists());
+        assert!(domains.is_disposable("someone@stored.example"));
+        // The reload does not put the deleted file's list back into the cache.
+        refresh(&domains, &config).await.unwrap();
+        assert_eq!(laravel::cache::get::<String>(KEY).await.unwrap(), None);
+
+        // `bootstrap`: with no storage file, the bundled list is back.
+        assert_eq!(reload().await.unwrap(), ListSource::Bundled);
+        assert!(!domains.is_disposable("someone@stored.example"));
+        assert!(domains.is_disposable("someone@yopmail.com"));
+
+        // `saveToCache`: the next `bootstrap` uses the cached list, as another process would.
+        publish(Domains::new(["published.example"])).await.unwrap();
+        assert_eq!(reload().await.unwrap(), ListSource::Cache);
+        assert!(domains.is_disposable("someone@published.example"));
+        // An empty set is not stored.
+        publish(Domains::default()).await.unwrap();
+        assert_eq!(reload().await.unwrap(), ListSource::Cache);
+        assert!(domains.is_disposable("someone@published.example"));
+
+        // `flushCache`.
+        flush_cache().await.unwrap();
+        assert_eq!(reload().await.unwrap(), ListSource::Bundled);
+        assert_eq!(laravel::cache::get::<String>(KEY).await.unwrap(), None);
+    })
+    .await;
 }

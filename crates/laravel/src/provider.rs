@@ -165,7 +165,7 @@ async fn service(
 }
 
 /// Makes the cached list current when it is newer than the one in effect.
-async fn adopt_from_cache(service: &DisposableDomains) -> laravel::Result<()> {
+pub(crate) async fn adopt_from_cache(service: &DisposableDomains) -> laravel::Result<()> {
     let config = laravel::config().section::<DisposableDomainsConfig>().clone();
     let repository = cache::repository(&config).await?;
     if let Some(published) = cache::read(&repository, &config).await? {

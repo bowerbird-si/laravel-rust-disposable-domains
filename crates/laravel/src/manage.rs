@@ -1,0 +1,82 @@
+//! What an application does to the list at runtime, besides `disposable:update`: PHP's public
+//! methods on `DisposableDomains` for the storage file and the cache.
+
+use laravel::container::Inject;
+use laravel_rust_disposable_domains_core::{Domains, ListSource};
+
+use crate::DisposableDomains;
+use crate::cache;
+use crate::config::DisposableDomainsConfig;
+
+/// The application's `DisposableDomains` service, as handlers, commands and rules get it. PHP's
+/// `DisposableDomains` facade: `DisposableDomains::isDisposable()` and the other checks are its
+/// methods.
+///
+/// ```
+/// use laravel::container::Inject;
+/// use laravel_rust_disposable_domains::DisposableDomains;
+///
+/// async fn blocked(address: &str, domains: Inject<DisposableDomains>) -> bool {
+///     domains.is_disposable(address)
+/// }
+/// ```
+pub async fn domains() -> laravel::Result<Inject<DisposableDomains>> {
+    laravel::resolve::<DisposableDomains>().await
+}
+
+/// Loads the list again the way the application does when it starts: the storage file's list, or
+/// else the bundled list, and then a newer list from the cache. PHP's `bootstrap()`. Returns where
+/// the list in effect comes from.
+pub async fn reload() -> laravel::Result<ListSource> {
+    let domains = domains().await?;
+    domains.reload()?;
+    let config = laravel::config().section::<DisposableDomainsConfig>().clone();
+    if config.cache_enabled
+        && let Err(error) = crate::provider::adopt_from_cache(&domains).await
+    {
+        tracing::warn!(%error, "the disposable domain list could not be read from the cache");
+    }
+    Ok(domains.list_source())
+}
+
+/// Deletes the storage file, when it exists. PHP's `flushStorage()`. The list in effect stays
+/// until [`reload`]; a running application does not put the deleted list back into the cache.
+pub async fn flush_storage() -> laravel::Result<()> {
+    domains().await?.flush_storage()?;
+    Ok(())
+}
+
+/// Forgets the list in the application's cache. PHP's `flushCache()`. The list in effect stays
+/// until [`reload`].
+pub async fn flush_cache() -> laravel::Result<()> {
+    let config = laravel::config().section::<DisposableDomainsConfig>().clone();
+    let repository = cache::repository(&config).await?;
+    cache::forget(&repository, &config).await
+}
+
+/// Stores `domains` in the application's cache with the current time, as `disposable:update` does,
+/// so every process that shares the store uses it at its next reload. PHP's `saveToCache($domains)`.
+/// An empty set stores nothing, as in PHP.
+pub async fn publish(domains: Domains) -> laravel::Result<()> {
+    if domains.is_empty() {
+        return Ok(());
+    }
+    let config = laravel::config().section::<DisposableDomainsConfig>().clone();
+    let repository = cache::repository(&config).await?;
+    cache::write(&repository, &config, &cache::published(&domains, now())).await
+}
+
+/// The cache key of the list: PHP's `getCacheKey()`. It is the `DISPOSABLE_EMAIL_CACHE_KEY`
+/// setting.
+#[must_use]
+pub fn cache_key() -> String {
+    laravel::config()
+        .section::<DisposableDomainsConfig>()
+        .cache_key
+        .clone()
+}
+
+/// The time now, in seconds since the Unix epoch, by the application's clock.
+pub(crate) fn now() -> i64 {
+    laravel::now().timestamp().as_second()
+}

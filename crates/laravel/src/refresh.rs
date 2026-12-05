@@ -54,7 +54,7 @@ async fn take_from_cache(
     let stamp = cache::stamp(&repository, config).await?;
     let newer = stamp.as_ref().is_some_and(|stamp| stamp.updated_at > active);
     if !newer {
-        let stored = matches!(domains.list_source(), ListSource::Storage(_));
+        let stored = matches!(domains.list_source(), ListSource::Storage(_)) && domains.storage_file_exists();
         if stored && stamp.as_ref().is_none_or(|stamp| stamp.updated_at < active) {
             cache::write(&repository, config, &cache::published(&domains.domains(), active)).await?;
         }

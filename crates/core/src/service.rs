@@ -284,6 +284,16 @@ impl DisposableDomains {
         self.inner.storage.as_deref()
     }
 
+    /// Whether the storage file is there now. After [`DisposableDomains::flush_storage`] it is
+    /// not, while the list in effect stays.
+    #[must_use]
+    pub fn storage_file_exists(&self) -> bool {
+        self.inner
+            .storage
+            .as_deref()
+            .is_some_and(|path| matches!(storage::state(path), FileState::Present(..)))
+    }
+
     /// Whether subdomains of listed domains are disposable too.
     #[must_use]
     pub fn include_subdomains(&self) -> bool {
