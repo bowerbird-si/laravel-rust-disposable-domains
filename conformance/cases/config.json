@@ -55,6 +55,11 @@
       "id": "config-provider-composer-discovery",
       "ability": "disposable.provider.discovery",
       "op": "composer_discovery"
+    },
+    {
+      "id": "config-provider-boot",
+      "ability": "disposable.provider.boot",
+      "op": "provider_boot"
     }
   ]
 }

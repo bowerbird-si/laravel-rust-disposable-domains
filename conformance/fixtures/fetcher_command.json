@@ -1,0 +1,453 @@
+{
+    "format_version": 1,
+    "group": "fetcher_command",
+    "cases": [
+        {
+            "id": "fetcher-default-valid-local",
+            "ability": "disposable.fetcher.default",
+            "input": {
+                "op": "fetcher_default",
+                "source": "sources/source_a.json"
+            },
+            "expected": {
+                "ok": true,
+                "domains": [
+                    "alpha.example",
+                    "beta.example"
+                ],
+                "error_class": null,
+                "error_message": null
+            }
+        },
+        {
+            "id": "fetcher-default-null-url",
+            "ability": "disposable.fetcher.default",
+            "input": {
+                "op": "fetcher_default",
+                "source": null
+            },
+            "expected": {
+                "ok": false,
+                "domains": null,
+                "error_class": "InvalidArgumentException",
+                "error_message": "Source URL is null"
+            }
+        },
+        {
+            "id": "fetcher-default-empty-url",
+            "ability": "disposable.fetcher.default",
+            "input": {
+                "op": "fetcher_default",
+                "source": ""
+            },
+            "expected": {
+                "ok": false,
+                "domains": null,
+                "error_class": "InvalidArgumentException",
+                "error_message": "Source URL is null"
+            }
+        },
+        {
+            "id": "fetcher-default-missing-file",
+            "ability": "disposable.fetcher.default",
+            "input": {
+                "op": "fetcher_default",
+                "source": "sources/does_not_exist.json"
+            },
+            "expected": {
+                "ok": false,
+                "domains": null,
+                "error_class": "UnexpectedValueException",
+                "error_message": "Failed to interpret the source URL (<CASES>/sources/does_not_exist.json)"
+            }
+        },
+        {
+            "id": "fetcher-default-invalid-json",
+            "ability": "disposable.fetcher.default",
+            "input": {
+                "op": "fetcher_default",
+                "source": "sources/invalid.json"
+            },
+            "expected": {
+                "ok": false,
+                "domains": null,
+                "error_class": "UnexpectedValueException",
+                "error_message": "Provided data could not be parsed as JSON"
+            }
+        },
+        {
+            "id": "fetcher-default-empty-array",
+            "ability": "disposable.fetcher.default",
+            "input": {
+                "op": "fetcher_default",
+                "source": "sources/empty.json"
+            },
+            "expected": {
+                "ok": false,
+                "domains": null,
+                "error_class": "UnexpectedValueException",
+                "error_message": "Provided data could not be parsed as JSON"
+            }
+        },
+        {
+            "id": "fetcher-default-json-object",
+            "ability": "disposable.fetcher.default",
+            "input": {
+                "op": "fetcher_default",
+                "source": "sources/object.json"
+            },
+            "expected": {
+                "ok": false,
+                "domains": null,
+                "error_class": "TypeError",
+                "error_message": "Propaganistas\\LaravelDisposableEmail\\Fetcher\\DefaultFetcher::handle(): Return value must be of type array, stdClass returned"
+            }
+        },
+        {
+            "id": "fetcher-default-mixed-array",
+            "ability": "disposable.fetcher.default",
+            "input": {
+                "op": "fetcher_default",
+                "source": "sources/mixed_types.json"
+            },
+            "expected": {
+                "ok": true,
+                "domains": [
+                    "valid.example",
+                    123,
+                    null
+                ],
+                "error_class": null,
+                "error_message": null
+            }
+        },
+        {
+            "id": "command-update-single-source",
+            "ability": "disposable.command.update",
+            "input": {
+                "op": "command_update",
+                "sources": [
+                    "sources/source_a.json"
+                ]
+            },
+            "expected": {
+                "description": "Updates to the latest disposable email domains list",
+                "exit_code": 0,
+                "exception_class": null,
+                "exception_message": null,
+                "output_lines": [
+                    "Fetching from source...",
+                    "Saving response to storage...",
+                    "Disposable domains list updated successfully."
+                ],
+                "storage_exists": true,
+                "storage_contents": [
+                    "alpha.example",
+                    "beta.example"
+                ],
+                "active_domains_count": 2,
+                "active_domains": [
+                    "alpha.example",
+                    "beta.example"
+                ]
+            }
+        },
+        {
+            "id": "command-update-overwrites-existing-storage",
+            "ability": "disposable.command.update",
+            "input": {
+                "op": "command_update",
+                "initial_storage": [
+                    "old.example"
+                ],
+                "sources": [
+                    "sources/source_a.json"
+                ]
+            },
+            "expected": {
+                "description": "Updates to the latest disposable email domains list",
+                "exit_code": 0,
+                "exception_class": null,
+                "exception_message": null,
+                "output_lines": [
+                    "Fetching from source...",
+                    "Saving response to storage...",
+                    "Disposable domains list updated successfully."
+                ],
+                "storage_exists": true,
+                "storage_contents": [
+                    "alpha.example",
+                    "beta.example"
+                ],
+                "active_domains_count": 2,
+                "active_domains": [
+                    "alpha.example",
+                    "beta.example"
+                ]
+            }
+        },
+        {
+            "id": "command-update-multiple-sources-merged",
+            "ability": "disposable.command.update_multi_source",
+            "input": {
+                "op": "command_update",
+                "sources": [
+                    "sources/source_a.json",
+                    "sources/source_b.json"
+                ]
+            },
+            "expected": {
+                "description": "Updates to the latest disposable email domains list",
+                "exit_code": 0,
+                "exception_class": null,
+                "exception_message": null,
+                "output_lines": [
+                    "Fetching from source...",
+                    "Saving response to storage...",
+                    "Disposable domains list updated successfully."
+                ],
+                "storage_exists": true,
+                "storage_contents": [
+                    "alpha.example",
+                    "beta.example",
+                    "beta.example",
+                    "gamma.example"
+                ],
+                "active_domains_count": 4,
+                "active_domains": [
+                    "alpha.example",
+                    "beta.example",
+                    "beta.example",
+                    "gamma.example"
+                ]
+            }
+        },
+        {
+            "id": "command-update-empty-sources-no-legacy",
+            "ability": "disposable.command.update",
+            "input": {
+                "op": "command_update",
+                "sources": []
+            },
+            "expected": {
+                "description": "Updates to the latest disposable email domains list",
+                "exit_code": 0,
+                "exception_class": null,
+                "exception_message": null,
+                "output_lines": [
+                    "Fetching from source...",
+                    "Saving response to storage...",
+                    "Disposable domains list updated successfully."
+                ],
+                "storage_exists": true,
+                "storage_contents": [],
+                "active_domains_count": 0,
+                "active_domains": []
+            }
+        },
+        {
+            "id": "command-update-non-array-sources-fails",
+            "ability": "disposable.command.update",
+            "input": {
+                "op": "command_update",
+                "sources": "not-an-array"
+            },
+            "expected": {
+                "description": "Updates to the latest disposable email domains list",
+                "exit_code": 1,
+                "exception_class": null,
+                "exception_message": null,
+                "output_lines": [
+                    "Fetching from source...",
+                    "Source URLs should be defined in an array"
+                ],
+                "storage_exists": false,
+                "storage_contents": null,
+                "active_domains_count": 109388,
+                "active_domains": "<BUNDLED>"
+            }
+        },
+        {
+            "id": "command-update-legacy-source-fallback",
+            "ability": "disposable.config.source_legacy",
+            "input": {
+                "op": "command_update",
+                "sources": null,
+                "legacy_source": "sources/source_a.json"
+            },
+            "expected": {
+                "description": "Updates to the latest disposable email domains list",
+                "exit_code": 0,
+                "exception_class": null,
+                "exception_message": null,
+                "output_lines": [
+                    "Fetching from source...",
+                    "Saving response to storage...",
+                    "Disposable domains list updated successfully."
+                ],
+                "storage_exists": true,
+                "storage_contents": [
+                    "alpha.example",
+                    "beta.example"
+                ],
+                "active_domains_count": 2,
+                "active_domains": [
+                    "alpha.example",
+                    "beta.example"
+                ]
+            }
+        },
+        {
+            "id": "command-update-custom-fetcher",
+            "ability": "disposable.fetcher.contract",
+            "input": {
+                "op": "command_update",
+                "fetcher": "custom",
+                "sources": [
+                    "custom-one.example",
+                    "custom-two.example"
+                ]
+            },
+            "expected": {
+                "description": "Updates to the latest disposable email domains list",
+                "exit_code": 0,
+                "exception_class": null,
+                "exception_message": null,
+                "output_lines": [
+                    "Fetching from source...",
+                    "Saving response to storage...",
+                    "Disposable domains list updated successfully."
+                ],
+                "storage_exists": true,
+                "storage_contents": [
+                    "custom-one.example",
+                    "custom-two.example"
+                ],
+                "active_domains_count": 2,
+                "active_domains": [
+                    "custom-one.example",
+                    "custom-two.example"
+                ]
+            }
+        },
+        {
+            "id": "command-update-invalid-fetcher-fails",
+            "ability": "disposable.config.fetcher",
+            "input": {
+                "op": "command_update",
+                "initial_storage": [
+                    "keep.example"
+                ],
+                "fetcher": "invalid",
+                "sources": [
+                    "ignored.example"
+                ]
+            },
+            "expected": {
+                "description": "Updates to the latest disposable email domains list",
+                "exit_code": 1,
+                "exception_class": null,
+                "exception_message": null,
+                "output_lines": [
+                    "Fetching from source...",
+                    "ConformanceInvalidFetcher should implement Propaganistas\\LaravelDisposableEmail\\Contracts\\Fetcher"
+                ],
+                "storage_exists": true,
+                "storage_contents": [
+                    "keep.example"
+                ],
+                "active_domains_count": 1,
+                "active_domains": [
+                    "keep.example"
+                ]
+            }
+        },
+        {
+            "id": "command-update-fetch-failure-preserves-storage",
+            "ability": "disposable.command.update_failure_preserves_storage",
+            "input": {
+                "op": "command_update",
+                "initial_storage": [
+                    "keep.example"
+                ],
+                "sources": [
+                    null
+                ]
+            },
+            "expected": {
+                "description": "Updates to the latest disposable email domains list",
+                "exit_code": null,
+                "exception_class": "InvalidArgumentException",
+                "exception_message": "Source URL is null",
+                "output_lines": [
+                    "Fetching from source..."
+                ],
+                "storage_exists": true,
+                "storage_contents": [
+                    "keep.example"
+                ],
+                "active_domains_count": 1,
+                "active_domains": [
+                    "keep.example"
+                ]
+            }
+        },
+        {
+            "id": "command-update-second-source-fails-preserves-storage",
+            "ability": "disposable.command.update_failure_preserves_storage",
+            "input": {
+                "op": "command_update",
+                "initial_storage": [
+                    "keep.example"
+                ],
+                "sources": [
+                    "sources/source_a.json",
+                    "sources/invalid.json"
+                ]
+            },
+            "expected": {
+                "description": "Updates to the latest disposable email domains list",
+                "exit_code": null,
+                "exception_class": "UnexpectedValueException",
+                "exception_message": "Provided data could not be parsed as JSON",
+                "output_lines": [
+                    "Fetching from source..."
+                ],
+                "storage_exists": true,
+                "storage_contents": [
+                    "keep.example"
+                ],
+                "active_domains_count": 1,
+                "active_domains": [
+                    "keep.example"
+                ]
+            }
+        },
+        {
+            "id": "command-update-unwritable-storage-fails",
+            "ability": "disposable.command.update_failure_preserves_storage",
+            "input": {
+                "op": "command_update",
+                "unwritable_storage": true,
+                "sources": [
+                    "sources/source_a.json"
+                ]
+            },
+            "expected": {
+                "description": "Updates to the latest disposable email domains list",
+                "exit_code": 1,
+                "exception_class": null,
+                "exception_message": null,
+                "output_lines": [
+                    "Fetching from source...",
+                    "Saving response to storage...",
+                    "Could not write to storage (<TMP>/missing-parent/disposable_domains.json)!"
+                ],
+                "storage_exists": false,
+                "storage_contents": null,
+                "active_domains_count": 109388,
+                "active_domains": "<BUNDLED>"
+            }
+        }
+    ]
+}

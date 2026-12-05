@@ -1,0 +1,155 @@
+{
+    "format_version": 1,
+    "group": "config",
+    "cases": [
+        {
+            "id": "config-defaults",
+            "ability": "disposable.config.sources",
+            "input": {
+                "op": "config_defaults"
+            },
+            "expected": {
+                "sources": [
+                    "https://cdn.jsdelivr.net/gh/disposable/disposable-email-domains@master/domains.json"
+                ],
+                "fetcher": "Propaganistas\\LaravelDisposableEmail\\Fetcher\\DefaultFetcher",
+                "storage_relative_to_storage_path": "framework/disposable_domains.json",
+                "whitelist": [],
+                "include_subdomains": false,
+                "cache": {
+                    "enabled": true,
+                    "store": "default",
+                    "key": "disposable_email:domains"
+                }
+            }
+        },
+        {
+            "id": "config-provider-binding",
+            "ability": "disposable.container.binding",
+            "input": {
+                "op": "provider_binding"
+            },
+            "expected": {
+                "alias_class": "Propaganistas\\LaravelDisposableEmail\\DisposableDomains",
+                "class_class": "Propaganistas\\LaravelDisposableEmail\\DisposableDomains",
+                "same_instance": true
+            }
+        },
+        {
+            "id": "config-facade-resolution",
+            "ability": "disposable.facade",
+            "input": {
+                "op": "facade_check",
+                "email": "example@yopmail.com"
+            },
+            "expected": {
+                "is_disposable": true,
+                "is_not_disposable": false,
+                "is_indisposable": false
+            }
+        },
+        {
+            "id": "config-accessors-storage-path",
+            "ability": "disposable.storage.set_path",
+            "input": {
+                "op": "accessor_storage_path",
+                "new_path": "custom/path.json"
+            },
+            "expected": {
+                "initial_matches_config": true,
+                "updated": "custom/path.json"
+            }
+        },
+        {
+            "id": "config-accessors-cache-key",
+            "ability": "disposable.cache.set_key",
+            "input": {
+                "op": "accessor_cache_key",
+                "new_key": "custom:domains"
+            },
+            "expected": {
+                "initial": "disposable_email:domains",
+                "updated": "custom:domains"
+            }
+        },
+        {
+            "id": "config-accessors-whitelist",
+            "ability": "disposable.domains.set_whitelist",
+            "input": {
+                "op": "accessor_whitelist",
+                "whitelist": [
+                    "yopmail.com",
+                    "example.org"
+                ]
+            },
+            "expected": {
+                "initial": [],
+                "updated": [
+                    "yopmail.com",
+                    "example.org"
+                ]
+            }
+        },
+        {
+            "id": "config-accessors-include-subdomains",
+            "ability": "disposable.domains.set_include_subdomains",
+            "input": {
+                "op": "accessor_include_subdomains",
+                "value": true
+            },
+            "expected": {
+                "initial": false,
+                "updated": true
+            }
+        },
+        {
+            "id": "config-construct-null-cache",
+            "ability": "disposable.domains.construct",
+            "input": {
+                "op": "construct_null_cache"
+            },
+            "expected": {
+                "domains_count": 109388,
+                "yopmail_disposable": true
+            }
+        },
+        {
+            "id": "config-provider-publish-tag",
+            "ability": "disposable.provider.publish_config",
+            "input": {
+                "op": "provider_publish_paths"
+            },
+            "expected": {
+                "publishes": {
+                    "disposable-email.php": "disposable-email.php"
+                }
+            }
+        },
+        {
+            "id": "config-provider-composer-discovery",
+            "ability": "disposable.provider.discovery",
+            "input": {
+                "op": "composer_discovery"
+            },
+            "expected": {
+                "providers": [
+                    "Propaganistas\\LaravelDisposableEmail\\DisposableEmailServiceProvider"
+                ]
+            }
+        },
+        {
+            "id": "config-provider-boot",
+            "ability": "disposable.provider.boot",
+            "input": {
+                "op": "provider_boot"
+            },
+            "expected": {
+                "string_rule_registered": true,
+                "clean_passes": true,
+                "disposable_passes": false,
+                "command_registered": true,
+                "command_description": "Updates to the latest disposable email domains list"
+            }
+        }
+    ]
+}

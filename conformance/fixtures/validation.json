@@ -1,0 +1,356 @@
+{
+    "format_version": 1,
+    "group": "validation",
+    "cases": [
+        {
+            "id": "validation-string-rule-clean",
+            "ability": "disposable.rule.string_alias",
+            "input": {
+                "op": "validate",
+                "rule": "indisposable",
+                "value": "example@gmail.com"
+            },
+            "expected": {
+                "passes": true,
+                "first_error": ""
+            }
+        },
+        {
+            "id": "validation-string-rule-disposable",
+            "ability": "disposable.rule.string_alias",
+            "input": {
+                "op": "validate",
+                "rule": "indisposable",
+                "value": "example@yopmail.com"
+            },
+            "expected": {
+                "passes": false,
+                "first_error": "validation.indisposable"
+            }
+        },
+        {
+            "id": "validation-rule-object-clean",
+            "ability": "disposable.rule.validate",
+            "input": {
+                "op": "validate",
+                "rule_object": true,
+                "value": "example@gmail.com"
+            },
+            "expected": {
+                "passes": true,
+                "first_error": ""
+            }
+        },
+        {
+            "id": "validation-rule-object-disposable-default-message",
+            "ability": "disposable.rule.message",
+            "input": {
+                "op": "validate",
+                "rule_object": true,
+                "value": "example@yopmail.com"
+            },
+            "expected": {
+                "passes": false,
+                "first_error": "validation.indisposable"
+            }
+        },
+        {
+            "id": "validation-rule-object-disposable-translated-message",
+            "ability": "disposable.rule.message",
+            "input": {
+                "op": "validate",
+                "rule_object": true,
+                "translation": "Disposable email addresses are not allowed.",
+                "value": "example@yopmail.com"
+            },
+            "expected": {
+                "passes": false,
+                "first_error": "Disposable email addresses are not allowed."
+            }
+        },
+        {
+            "id": "validation-non-email-string-fails-email-rule",
+            "ability": "disposable.rule.email_check",
+            "input": {
+                "op": "validate",
+                "rule_object": true,
+                "value": "not-an-email"
+            },
+            "expected": {
+                "passes": false,
+                "first_error": "The email field must be a valid email address."
+            }
+        },
+        {
+            "id": "validation-array-value-fails-email-rule",
+            "ability": "disposable.rule.email_check",
+            "input": {
+                "op": "validate",
+                "rule_object": true,
+                "value": [
+                    "array-value"
+                ]
+            },
+            "expected": {
+                "passes": false,
+                "first_error": "The email field must be a valid email address."
+            }
+        },
+        {
+            "id": "validation-integer-value-fails-email-rule",
+            "ability": "disposable.rule.email_check",
+            "input": {
+                "op": "validate",
+                "rule_object": true,
+                "value": 12345
+            },
+            "expected": {
+                "passes": false,
+                "first_error": "The email field must be a valid email address."
+            }
+        },
+        {
+            "id": "validation-trailing-dot-fails-email-rule",
+            "ability": "disposable.rule.email_check",
+            "input": {
+                "op": "validate",
+                "rule_object": true,
+                "value": "example@yopmail.com."
+            },
+            "expected": {
+                "passes": false,
+                "first_error": "The email field must be a valid email address."
+            }
+        },
+        {
+            "id": "validation-empty-string-non-implicit",
+            "ability": "disposable.rule.validate",
+            "input": {
+                "op": "validate",
+                "rule_object": true,
+                "value": ""
+            },
+            "expected": {
+                "passes": true,
+                "first_error": ""
+            }
+        },
+        {
+            "id": "validation-null-with-nullable",
+            "ability": "disposable.rule.validate",
+            "input": {
+                "op": "validate",
+                "rule_object": true,
+                "nullable": true,
+                "value": null
+            },
+            "expected": {
+                "passes": true,
+                "first_error": ""
+            }
+        },
+        {
+            "id": "validation-missing-field-non-implicit",
+            "ability": "disposable.rule.validate",
+            "input": {
+                "op": "validate",
+                "rule_object": true,
+                "omit_field": true
+            },
+            "expected": {
+                "passes": true,
+                "first_error": ""
+            }
+        },
+        {
+            "id": "validation-inline-mx-off-passes-front-domain",
+            "ability": "disposable.rule.mx",
+            "input": {
+                "op": "validate",
+                "rule": "indisposable",
+                "value": "user@front-domain.example",
+                "mx_records": {
+                    "front-domain.example": [
+                        {
+                            "type": "MX",
+                            "target": "mail.mailinator.com",
+                            "pri": 10
+                        }
+                    ]
+                }
+            },
+            "expected": {
+                "passes": true,
+                "first_error": ""
+            }
+        },
+        {
+            "id": "validation-inline-mx-on-rejects-front-domain",
+            "ability": "disposable.rule.mx",
+            "input": {
+                "op": "validate",
+                "rule": "indisposable:mx",
+                "value": "user@front-domain.example",
+                "mx_records": {
+                    "front-domain.example": [
+                        {
+                            "type": "MX",
+                            "target": "mail.mailinator.com",
+                            "pri": 10
+                        }
+                    ]
+                }
+            },
+            "expected": {
+                "passes": false,
+                "first_error": "validation.indisposable"
+            }
+        },
+        {
+            "id": "validation-inline-mx-uppercase-param",
+            "ability": "disposable.rule.mx",
+            "input": {
+                "op": "validate",
+                "rule": "indisposable:MX",
+                "value": "user@front-domain.example",
+                "mx_records": {
+                    "front-domain.example": [
+                        {
+                            "type": "MX",
+                            "target": "mail.mailinator.com",
+                            "pri": 10
+                        }
+                    ]
+                }
+            },
+            "expected": {
+                "passes": false,
+                "first_error": "validation.indisposable"
+            }
+        },
+        {
+            "id": "validation-inline-mx-clean-passes",
+            "ability": "disposable.rule.mx",
+            "input": {
+                "op": "validate",
+                "rule": "indisposable:mx",
+                "value": "user@legitimate-company.example",
+                "mx_records": {
+                    "legitimate-company.example": [
+                        {
+                            "type": "MX",
+                            "target": "gmail-smtp-in.l.google.com",
+                            "pri": 5
+                        }
+                    ]
+                }
+            },
+            "expected": {
+                "passes": true,
+                "first_error": ""
+            }
+        },
+        {
+            "id": "validation-rule-object-inspect-mx-records",
+            "ability": "disposable.rule.mx",
+            "input": {
+                "op": "validate",
+                "rule_object": true,
+                "inspect_mx": true,
+                "value": "user@front-domain.example",
+                "mx_records": {
+                    "front-domain.example": [
+                        {
+                            "type": "MX",
+                            "target": "mail.mailinator.com",
+                            "pri": 10
+                        }
+                    ]
+                }
+            },
+            "expected": {
+                "passes": false,
+                "first_error": "validation.indisposable"
+            }
+        },
+        {
+            "id": "validation-rule-set-parameters-variants",
+            "ability": "disposable.rule.parameters",
+            "input": {
+                "op": "rule_set_parameters"
+            },
+            "expected": {
+                "default": false,
+                "array_lower": true,
+                "array_upper": true,
+                "variadic": true,
+                "unknown_only": false,
+                "sticky_after_other": true
+            }
+        },
+        {
+            "id": "validation-quoted-local-part-at-listed-domain",
+            "ability": "disposable.rule.validate",
+            "input": {
+                "op": "validate",
+                "rule": [
+                    "email",
+                    "indisposable"
+                ],
+                "value": "\"a@b\"@yopmail.com"
+            },
+            "expected": {
+                "passes": true,
+                "first_error": ""
+            }
+        },
+        {
+            "id": "validation-unicode-spelling-at-listed-domain",
+            "ability": "disposable.rule.validate",
+            "input": {
+                "op": "validate",
+                "rule": [
+                    "email",
+                    "indisposable"
+                ],
+                "value": "user@account.yahóo.com"
+            },
+            "expected": {
+                "passes": true,
+                "first_error": ""
+            }
+        },
+        {
+            "id": "validation-full-width-spelling-at-listed-domain",
+            "ability": "disposable.rule.validate",
+            "input": {
+                "op": "validate",
+                "rule": [
+                    "email",
+                    "indisposable"
+                ],
+                "value": "user@ｙｏｐｍａｉｌ.com"
+            },
+            "expected": {
+                "passes": true,
+                "first_error": ""
+            }
+        },
+        {
+            "id": "validation-uppercase-listed-domain",
+            "ability": "disposable.rule.validate",
+            "input": {
+                "op": "validate",
+                "rule": [
+                    "email",
+                    "indisposable"
+                ],
+                "value": "user@YOPMAIL.COM"
+            },
+            "expected": {
+                "passes": false,
+                "first_error": "validation.indisposable"
+            }
+        }
+    ]
+}

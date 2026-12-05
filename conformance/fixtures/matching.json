@@ -1,0 +1,436 @@
+{
+    "format_version": 1,
+    "group": "matching",
+    "cases": [
+        {
+            "id": "matching-bundled-summary",
+            "ability": "disposable.domains.bundled",
+            "input": {
+                "op": "bundled_summary"
+            },
+            "expected": {
+                "count": 109388,
+                "sha256": "38e9f61b8e527629c6f9e2ca08d1192f6244d70a504078f3cbc2be986ec957ab",
+                "contains_yopmail": true,
+                "contains_mailinator": true,
+                "contains_mail_mailinator": true,
+                "contains_punycode_yahoo": true,
+                "contains_gmail": false
+            }
+        },
+        {
+            "id": "matching-exact-yopmail",
+            "ability": "disposable.domains.is_disposable",
+            "input": {
+                "op": "check_email",
+                "email": "example@yopmail.com"
+            },
+            "expected": {
+                "is_disposable": true,
+                "is_not_disposable": false,
+                "is_indisposable": false
+            }
+        },
+        {
+            "id": "matching-exact-gmail-clean",
+            "ability": "disposable.domains.is_not_disposable",
+            "input": {
+                "op": "check_email",
+                "email": "example@gmail.com"
+            },
+            "expected": {
+                "is_disposable": false,
+                "is_not_disposable": true,
+                "is_indisposable": true
+            }
+        },
+        {
+            "id": "matching-uppercase-domain",
+            "ability": "disposable.domains.is_disposable",
+            "input": {
+                "op": "check_email",
+                "email": "EXAMPLE@YOPMAIL.COM"
+            },
+            "expected": {
+                "is_disposable": true,
+                "is_not_disposable": false,
+                "is_indisposable": false
+            }
+        },
+        {
+            "id": "matching-mixed-case-domain",
+            "ability": "disposable.domains.is_indisposable",
+            "input": {
+                "op": "check_email",
+                "email": "User@Mailinator.Com"
+            },
+            "expected": {
+                "is_disposable": true,
+                "is_not_disposable": false,
+                "is_indisposable": false
+            }
+        },
+        {
+            "id": "matching-listed-multilabel-domain",
+            "ability": "disposable.domains.is_disposable",
+            "input": {
+                "op": "check_email",
+                "email": "example@mail.mailinator.com"
+            },
+            "expected": {
+                "is_disposable": true,
+                "is_not_disposable": false,
+                "is_indisposable": false
+            }
+        },
+        {
+            "id": "matching-unlisted-subdomain-default-off",
+            "ability": "disposable.domains.subdomains",
+            "input": {
+                "op": "check_email",
+                "email": "example@subdomain.mailinator.com",
+                "include_subdomains": false
+            },
+            "expected": {
+                "is_disposable": false,
+                "is_not_disposable": true,
+                "is_indisposable": true
+            }
+        },
+        {
+            "id": "matching-unlisted-subdomain-enabled",
+            "ability": "disposable.domains.subdomains",
+            "input": {
+                "op": "check_email",
+                "email": "example@subdomain.mailinator.com",
+                "include_subdomains": true
+            },
+            "expected": {
+                "is_disposable": true,
+                "is_not_disposable": false,
+                "is_indisposable": false
+            }
+        },
+        {
+            "id": "matching-deep-subdomain-enabled",
+            "ability": "disposable.domains.subdomains",
+            "input": {
+                "op": "check_email",
+                "email": "example@a.b.c.mailinator.com",
+                "include_subdomains": true
+            },
+            "expected": {
+                "is_disposable": true,
+                "is_not_disposable": false,
+                "is_indisposable": false
+            }
+        },
+        {
+            "id": "matching-label-boundary-suffix-not-subdomain",
+            "ability": "disposable.domains.subdomains",
+            "input": {
+                "op": "check_email",
+                "email": "example@subdomainmailinator.com",
+                "include_subdomains": true
+            },
+            "expected": {
+                "is_disposable": false,
+                "is_not_disposable": true,
+                "is_indisposable": true
+            }
+        },
+        {
+            "id": "matching-root-still-matches-with-subdomains-on",
+            "ability": "disposable.domains.subdomains",
+            "input": {
+                "op": "check_email",
+                "email": "example@mailinator.com",
+                "include_subdomains": true
+            },
+            "expected": {
+                "is_disposable": true,
+                "is_not_disposable": false,
+                "is_indisposable": false
+            }
+        },
+        {
+            "id": "matching-whitelist-exact",
+            "ability": "disposable.domains.whitelist",
+            "input": {
+                "op": "check_email",
+                "email": "example@yopmail.com",
+                "whitelist": [
+                    "yopmail.com"
+                ]
+            },
+            "expected": {
+                "is_disposable": false,
+                "is_not_disposable": true,
+                "is_indisposable": true
+            }
+        },
+        {
+            "id": "matching-whitelist-parent-allows-unlisted-subdomain",
+            "ability": "disposable.domains.whitelist",
+            "input": {
+                "op": "check_email",
+                "email": "example@subdomain.yopmail.com",
+                "whitelist": [
+                    "yopmail.com"
+                ],
+                "include_subdomains": true
+            },
+            "expected": {
+                "is_disposable": false,
+                "is_not_disposable": true,
+                "is_indisposable": true
+            }
+        },
+        {
+            "id": "matching-whitelist-parent-keeps-independently-listed-child",
+            "ability": "disposable.domains.whitelist",
+            "input": {
+                "op": "check_email",
+                "email": "example@mail.mailinator.com",
+                "whitelist": [
+                    "mailinator.com"
+                ],
+                "include_subdomains": true
+            },
+            "expected": {
+                "is_disposable": true,
+                "is_not_disposable": false,
+                "is_indisposable": false
+            }
+        },
+        {
+            "id": "matching-whitelist-child-with-listed-parent",
+            "ability": "disposable.domains.whitelist",
+            "input": {
+                "op": "check_email",
+                "email": "example@mail.mailinator.com",
+                "whitelist": [
+                    "mail.mailinator.com"
+                ],
+                "include_subdomains": true
+            },
+            "expected": {
+                "is_disposable": true,
+                "is_not_disposable": false,
+                "is_indisposable": false
+            }
+        },
+        {
+            "id": "matching-whitelist-uppercase-entry",
+            "ability": "disposable.domains.whitelist",
+            "input": {
+                "op": "check_email",
+                "email": "example@yopmail.com",
+                "whitelist": [
+                    "YOPMAIL.COM"
+                ]
+            },
+            "expected": {
+                "is_disposable": true,
+                "is_not_disposable": false,
+                "is_indisposable": false
+            }
+        },
+        {
+            "id": "matching-no-at-bare-domain",
+            "ability": "disposable.domains.is_disposable",
+            "input": {
+                "op": "check_email",
+                "email": "yopmail.com"
+            },
+            "expected": {
+                "is_disposable": false,
+                "is_not_disposable": true,
+                "is_indisposable": true
+            }
+        },
+        {
+            "id": "matching-empty-string",
+            "ability": "disposable.domains.is_disposable",
+            "input": {
+                "op": "check_email",
+                "email": ""
+            },
+            "expected": {
+                "is_disposable": false,
+                "is_not_disposable": true,
+                "is_indisposable": true
+            }
+        },
+        {
+            "id": "matching-empty-domain",
+            "ability": "disposable.domains.is_disposable",
+            "input": {
+                "op": "check_email",
+                "email": "user@"
+            },
+            "expected": {
+                "is_disposable": false,
+                "is_not_disposable": true,
+                "is_indisposable": true
+            }
+        },
+        {
+            "id": "matching-empty-local-part",
+            "ability": "disposable.domains.is_disposable",
+            "input": {
+                "op": "check_email",
+                "email": "@yopmail.com"
+            },
+            "expected": {
+                "is_disposable": true,
+                "is_not_disposable": false,
+                "is_indisposable": false
+            }
+        },
+        {
+            "id": "matching-domain-zero-falsy",
+            "ability": "disposable.domains.is_disposable",
+            "input": {
+                "op": "check_email",
+                "email": "user@0",
+                "storage_domains": [
+                    "0"
+                ]
+            },
+            "expected": {
+                "is_disposable": false,
+                "is_not_disposable": true,
+                "is_indisposable": true
+            }
+        },
+        {
+            "id": "matching-quoted-at-in-local-part",
+            "ability": "disposable.domains.is_disposable",
+            "input": {
+                "op": "check_email",
+                "email": "\"a@b\"@yopmail.com"
+            },
+            "expected": {
+                "is_disposable": false,
+                "is_not_disposable": true,
+                "is_indisposable": true
+            }
+        },
+        {
+            "id": "matching-trailing-dot-domain",
+            "ability": "disposable.domains.is_disposable",
+            "input": {
+                "op": "check_email",
+                "email": "example@yopmail.com."
+            },
+            "expected": {
+                "is_disposable": false,
+                "is_not_disposable": true,
+                "is_indisposable": true
+            }
+        },
+        {
+            "id": "matching-double-trailing-dot-domain",
+            "ability": "disposable.domains.is_disposable",
+            "input": {
+                "op": "check_email",
+                "email": "example@yopmail.com.."
+            },
+            "expected": {
+                "is_disposable": false,
+                "is_not_disposable": true,
+                "is_indisposable": true
+            }
+        },
+        {
+            "id": "matching-punycode-listed-domain",
+            "ability": "disposable.domains.is_disposable",
+            "input": {
+                "op": "check_email",
+                "email": "user@account.xn--yaho-sqa.com"
+            },
+            "expected": {
+                "is_disposable": true,
+                "is_not_disposable": false,
+                "is_indisposable": false
+            }
+        },
+        {
+            "id": "matching-unicode-idn-equivalent",
+            "ability": "disposable.domains.is_disposable",
+            "input": {
+                "op": "check_email",
+                "email": "user@account.yahóo.com"
+            },
+            "expected": {
+                "is_disposable": false,
+                "is_not_disposable": true,
+                "is_indisposable": true
+            }
+        },
+        {
+            "id": "matching-trailing-whitespace-domain",
+            "ability": "disposable.domains.is_disposable",
+            "input": {
+                "op": "check_email",
+                "email": "example@yopmail.com "
+            },
+            "expected": {
+                "is_disposable": false,
+                "is_not_disposable": true,
+                "is_indisposable": true
+            }
+        },
+        {
+            "id": "matching-bracketed-ipv4-literal",
+            "ability": "disposable.domains.is_disposable",
+            "input": {
+                "op": "check_email",
+                "email": "user@[127.0.0.1]"
+            },
+            "expected": {
+                "is_disposable": false,
+                "is_not_disposable": true,
+                "is_indisposable": true
+            }
+        },
+        {
+            "id": "matching-single-label-custom-domain",
+            "ability": "disposable.domains.is_disposable",
+            "input": {
+                "op": "check_email",
+                "email": "user@foo",
+                "storage_domains": [
+                    "foo"
+                ]
+            },
+            "expected": {
+                "is_disposable": true,
+                "is_not_disposable": false,
+                "is_indisposable": false
+            }
+        },
+        {
+            "id": "matching-get-domains-after-whitelist",
+            "ability": "disposable.domains.get_domains",
+            "input": {
+                "op": "get_domains_filtered",
+                "storage_domains": [
+                    "alpha.example",
+                    "beta.example",
+                    "gamma.example"
+                ],
+                "whitelist": [
+                    "beta.example"
+                ]
+            },
+            "expected": {
+                "domains": [
+                    "alpha.example",
+                    "gamma.example"
+                ]
+            }
+        }
+    ]
+}

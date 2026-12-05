@@ -196,6 +196,7 @@ function runCase(Harness $harness, array $case, string $casesDir, string $tmpDir
         'construct_null_cache' => runConstructNullCache($storagePath),
         'provider_publish_paths' => runProviderPublishPaths($harness, $storagePath),
         'composer_discovery' => runComposerDiscovery(),
+        'provider_boot' => runProviderBoot($harness, $storagePath),
         'bundled_summary' => runBundledSummary($harness, $storagePath),
         'check_email' => runCheckEmail($harness, $storagePath, $case),
         'get_domains_filtered' => runGetDomainsFiltered($harness, $storagePath, $case),
@@ -350,6 +351,31 @@ function runComposerDiscovery(): array
     );
     return [
         'providers' => $composer['extra']['laravel']['providers'] ?? [],
+    ];
+}
+
+function runProviderBoot(Harness $harness, string $storagePath): array
+{
+    $app = $harness->bootFreshApp($storagePath, function (Application $app): void {
+        $app['config']->set('disposable-email.cache.enabled', false);
+    });
+
+    try {
+        $clean = $app['validator']->make(['email' => 'example@gmail.com'], ['email' => 'indisposable'])->passes();
+        $disposable = $app['validator']->make(['email' => 'example@yopmail.com'], ['email' => 'indisposable'])->passes();
+    } catch (\Throwable $e) {
+        return ['string_rule_registered' => false, 'error_class' => get_class($e), 'command_registered' => false];
+    }
+
+    /** @var ConsoleKernel $kernel */
+    $kernel = $app->make(ConsoleKernel::class);
+
+    return [
+        'string_rule_registered' => true,
+        'clean_passes' => $clean,
+        'disposable_passes' => $disposable,
+        'command_registered' => isset($kernel->all()['disposable:update']),
+        'command_description' => $kernel->all()['disposable:update']->getDescription(),
     ];
 }
 
@@ -787,7 +813,7 @@ function runValidate(Harness $harness, string $storagePath, array $case): array
         }
         $rules = ! empty($case['nullable']) ? ['nullable', $rule] : [$rule];
     } else {
-        $rules = (string) $case['rule'];
+        $rules = is_array($case['rule']) ? $case['rule'] : (string) $case['rule'];
     }
 
     $validator = $app['validator']->make($data, ['email' => $rules]);

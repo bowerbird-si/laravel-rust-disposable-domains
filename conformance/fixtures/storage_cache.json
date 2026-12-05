@@ -1,0 +1,213 @@
+{
+    "format_version": 1,
+    "group": "storage_cache",
+    "cases": [
+        {
+            "id": "storage-load-precedence-over-bundled",
+            "ability": "disposable.storage.load",
+            "input": {
+                "op": "storage_load_precedence",
+                "storage_domains": [
+                    "custom-storage.example"
+                ]
+            },
+            "expected": {
+                "domains": [
+                    "custom-storage.example"
+                ],
+                "custom_disposable": true,
+                "bundled_yopmail_disposable": false
+            }
+        },
+        {
+            "id": "storage-save-writes-file-and-evicts-cache",
+            "ability": "disposable.storage.save",
+            "input": {
+                "op": "storage_save_evicts_cache",
+                "initial_cache": [
+                    "cached.example"
+                ],
+                "save_domains": [
+                    "saved.example",
+                    "second.example"
+                ]
+            },
+            "expected": {
+                "before_save_domains": [
+                    "cached.example"
+                ],
+                "save_succeeded": true,
+                "file_contents": [
+                    "saved.example",
+                    "second.example"
+                ],
+                "cache_after_save": null,
+                "in_memory_before_bootstrap": [
+                    "cached.example"
+                ],
+                "in_memory_after_bootstrap": [
+                    "saved.example",
+                    "second.example"
+                ]
+            }
+        },
+        {
+            "id": "storage-flush-removes-existing-file",
+            "ability": "disposable.storage.flush",
+            "input": {
+                "op": "storage_flush_existing"
+            },
+            "expected": {
+                "existed_before": true,
+                "exists_after": false,
+                "in_memory_after_flush": [
+                    "temp.example"
+                ]
+            }
+        },
+        {
+            "id": "storage-flush-missing-is-noop",
+            "ability": "disposable.storage.flush",
+            "input": {
+                "op": "storage_flush_missing"
+            },
+            "expected": {
+                "exists_after": false
+            }
+        },
+        {
+            "id": "cache-load-precedence-over-storage",
+            "ability": "disposable.cache.load",
+            "input": {
+                "op": "cache_load_precedence",
+                "cache_domains": [
+                    "cached-only.example"
+                ],
+                "storage_domains": [
+                    "storage-only.example"
+                ]
+            },
+            "expected": {
+                "domains": [
+                    "cached-only.example"
+                ]
+            }
+        },
+        {
+            "id": "cache-disabled-skips-cache",
+            "ability": "disposable.config.cache_enabled",
+            "input": {
+                "op": "cache_disabled"
+            },
+            "expected": {
+                "cache_entry": null,
+                "contains_yopmail": true
+            }
+        },
+        {
+            "id": "cache-save-and-flush",
+            "ability": "disposable.cache.save",
+            "input": {
+                "op": "cache_save_and_flush",
+                "domains": [
+                    "one.example",
+                    "two.example"
+                ]
+            },
+            "expected": {
+                "after_initial_flush": null,
+                "after_save": [
+                    "one.example",
+                    "two.example"
+                ],
+                "after_empty_save": [
+                    "one.example",
+                    "two.example"
+                ],
+                "after_second_flush": null
+            }
+        },
+        {
+            "id": "cache-invalid-string-recovered",
+            "ability": "disposable.cache.invalid_recovery",
+            "input": {
+                "op": "cache_invalid_recovery",
+                "invalid_value": "not-an-array",
+                "storage_domains": [
+                    "recovered.example"
+                ]
+            },
+            "expected": {
+                "domains": [
+                    "recovered.example"
+                ],
+                "cached_after_bootstrap": [
+                    "recovered.example"
+                ]
+            }
+        },
+        {
+            "id": "cache-empty-array-recovered",
+            "ability": "disposable.cache.invalid_recovery",
+            "input": {
+                "op": "cache_invalid_recovery",
+                "invalid_value": [],
+                "storage_domains": [
+                    "recovered-empty.example"
+                ]
+            },
+            "expected": {
+                "domains": [
+                    "recovered-empty.example"
+                ],
+                "cached_after_bootstrap": [
+                    "recovered-empty.example"
+                ]
+            }
+        },
+        {
+            "id": "cache-whitelist-bypassed-when-cached",
+            "ability": "disposable.domains.bootstrap",
+            "input": {
+                "op": "cache_whitelist_bypass",
+                "cache_domains": [
+                    "yopmail.com",
+                    "mailinator.com"
+                ],
+                "whitelist": [
+                    "yopmail.com"
+                ]
+            },
+            "expected": {
+                "domains": [
+                    "yopmail.com",
+                    "mailinator.com"
+                ],
+                "yopmail_disposable": true
+            }
+        },
+        {
+            "id": "cache-named-store",
+            "ability": "disposable.config.cache_store",
+            "input": {
+                "op": "cache_named_store"
+            },
+            "expected": {
+                "domains": [
+                    "from-secondary.example"
+                ],
+                "default_store_value": null
+            }
+        },
+        {
+            "id": "storage-corrupt-json-error",
+            "ability": "disposable.storage.load",
+            "input": {
+                "op": "storage_corrupt_json"
+            },
+            "expected": {
+                "error": "TypeError"
+            }
+        }
+    ]
+}

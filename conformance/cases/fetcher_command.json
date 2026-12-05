@@ -110,6 +110,13 @@
       "sources": [null]
     },
     {
+      "id": "command-update-second-source-fails-preserves-storage",
+      "ability": "disposable.command.update_failure_preserves_storage",
+      "op": "command_update",
+      "initial_storage": ["keep.example"],
+      "sources": ["sources/source_a.json", "sources/invalid.json"]
+    },
+    {
       "id": "command-update-unwritable-storage-fails",
       "ability": "disposable.command.update_failure_preserves_storage",
       "op": "command_update",

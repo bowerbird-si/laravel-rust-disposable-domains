@@ -15,6 +15,9 @@ image = "dunglas/frankenphp:1.13.1-php8.5-bookworm@sha256:0e36938ef0ec00d872c1cb
 php = "8.5"
 
 [environment.packages]
+"laravel/framework" = "v13.45.0"
+"orchestra/testbench" = "v11.3.1"
+"orchestra/testbench-core" = "v11.6.2"
 "propaganistas/laravel-disposable-email" = "3.0.1"
 
 [regenerate]
@@ -23,16 +26,16 @@ command = "conformance/generate.sh"
 outputs = ["conformance/fixtures"]
 
 [fixtures]
-count = 0
+count = 105
 source = "self"
 
 [parity]
 level = "partial"
-verified = 2026-12-04
+verified = 2026-12-05
 
 # One row per upstream ability. The ids are shared with the Go port, which follows these fixtures.
-# A covered row names specific tests or cases: `crates/core/tests/service.rs::whitelisted_parent`,
-# `conformance/cases/matching.json#whitelist-parent-subdomain`.
+# A covered row names specific tests or cases: `crates/core/tests/conformance.rs::matching_matches_php`,
+# `conformance/cases/matching.json#matching-whitelist-exact`.
 
 # ---- Configuration (config/disposable-email.php) ----
 
@@ -47,6 +50,7 @@ id = "disposable.config.source_legacy"
 upstream = "source (legacy single-source fallback in disposable:update, default: unset)"
 status = "diverged"
 reason = "Only the `sources` list is read. The legacy single `source` key was replaced by `sources` before 3.0 and would need an untyped configuration to support."
+tests = ["conformance/cases/fetcher_command.json#command-update-legacy-source-fallback"]
 
 [[ability]]
 id = "disposable.config.fetcher"
@@ -92,7 +96,10 @@ status = "planned"
 id = "disposable.domains.construct"
 upstream = "new DisposableDomains(?Cache $cache = null)"
 status = "covered"
-tests = ["crates/core/tests/service.rs::loads_the_storage_file_else_the_bundled_list"]
+tests = [
+  "crates/core/tests/service.rs::loads_the_storage_file_else_the_bundled_list",
+  "conformance/cases/config.json#config-construct-null-cache",
+]
 
 [[ability]]
 id = "disposable.domains.bundled"
@@ -102,6 +109,7 @@ tests = [
   "crates/core/src/bundled.rs::knows_the_services_the_php_tests_use",
   "crates/core/src/bundled.rs::bundle_is_the_generated_list",
   "crates/core/tests/service.rs::loads_the_storage_file_else_the_bundled_list",
+  "conformance/cases/matching.json#matching-bundled-summary",
 ]
 core = true
 
@@ -112,6 +120,10 @@ status = "covered"
 tests = [
   "crates/core/tests/service.rs::matches_the_php_list_tests",
   "crates/core/tests/service.rs::a_value_without_a_domain_is_not_disposable",
+  "crates/core/tests/conformance.rs::matching_matches_php_except_where_the_port_differs_on_purpose",
+  "conformance/cases/matching.json#matching-exact-yopmail",
+  "conformance/cases/matching.json#matching-no-at-bare-domain",
+  "conformance/cases/matching.json#matching-trailing-whitespace-domain",
 ]
 core = true
 
@@ -119,30 +131,52 @@ core = true
 id = "disposable.domains.is_not_disposable"
 upstream = "DisposableDomains::isNotDisposable(string $email, bool $checkMx = false)"
 status = "covered"
-tests = ["crates/core/tests/service.rs::matches_the_php_list_tests"]
+tests = [
+  "crates/core/tests/service.rs::matches_the_php_list_tests",
+  "crates/core/tests/conformance.rs::matching_matches_php_except_where_the_port_differs_on_purpose",
+  "conformance/cases/matching.json#matching-exact-gmail-clean",
+]
 core = true
 
 [[ability]]
 id = "disposable.domains.is_indisposable"
 upstream = "DisposableDomains::isIndisposable(string $email, bool $checkMx = false)"
 status = "covered"
-tests = ["crates/core/tests/service.rs::matches_the_php_list_tests"]
+tests = [
+  "crates/core/tests/service.rs::matches_the_php_list_tests",
+  "crates/core/tests/conformance.rs::matching_matches_php_except_where_the_port_differs_on_purpose",
+  "conformance/cases/matching.json#matching-mixed-case-domain",
+]
 
 [[ability]]
 id = "disposable.domains.subdomains"
 upstream = "Label-boundary subdomain matching, with and without include_subdomains"
 status = "covered"
-tests = ["crates/core/tests/service.rs::subdomains_match_only_at_a_label_boundary_and_only_when_enabled"]
+tests = [
+  "crates/core/tests/service.rs::subdomains_match_only_at_a_label_boundary_and_only_when_enabled",
+  "crates/core/tests/conformance.rs::matching_matches_php_except_where_the_port_differs_on_purpose",
+  "conformance/cases/matching.json#matching-unlisted-subdomain-default-off",
+  "conformance/cases/matching.json#matching-unlisted-subdomain-enabled",
+  "conformance/cases/matching.json#matching-deep-subdomain-enabled",
+  "conformance/cases/matching.json#matching-label-boundary-suffix-not-subdomain",
+  "conformance/cases/matching.json#matching-root-still-matches-with-subdomains-on",
+]
 core = true
 
 [[ability]]
 id = "disposable.domains.whitelist"
 upstream = "Whitelisted domains are removed from the list, and their unlisted subdomains pass"
 status = "diverged"
-reason = "The whitelist always wins: a whitelisted domain passes even when a listed parent domain or a listed mail exchanger matches it. PHP only removes the exact entry, so a whitelisted subdomain is still rejected through its parent, and a whitelisted domain through its mail exchanger."
+reason = "The whitelist always wins: a whitelisted domain passes even when a listed parent domain or a listed mail exchanger matches it. PHP only removes the exact entry, so a whitelisted subdomain is still rejected through its parent, and a whitelisted domain through its mail exchanger. Whitelist entries are normalised, so `YOPMAIL.COM` whitelists `yopmail.com`."
 tests = [
   "crates/core/tests/service.rs::whitelist_wins_and_blacklist_adds",
   "crates/core/tests/service.rs::a_listed_address_costs_no_lookup_and_the_whitelist_skips_dns",
+  "crates/core/tests/conformance.rs::matching_matches_php_except_where_the_port_differs_on_purpose",
+  "conformance/cases/matching.json#matching-whitelist-exact",
+  "conformance/cases/matching.json#matching-whitelist-parent-allows-unlisted-subdomain",
+  "conformance/cases/matching.json#matching-whitelist-parent-keeps-independently-listed-child",
+  "conformance/cases/matching.json#matching-whitelist-child-with-listed-parent",
+  "conformance/cases/matching.json#matching-whitelist-uppercase-entry",
 ]
 core = true
 
@@ -154,6 +188,11 @@ tests = [
   "crates/core/tests/service.rs::mx_targets_match_at_label_boundaries_whatever_the_subdomain_setting",
   "crates/core/tests/service.rs::mx_targets_are_normalised_and_the_null_mx_is_dropped",
   "crates/core/tests/service.rs::the_mail_exchanger_of_a_subdomain_counts_even_when_it_is_the_subdomain_itself",
+  "crates/core/tests/conformance.rs::mx_inspection_matches_php_except_where_the_port_differs_on_purpose",
+  "conformance/cases/mx.json#mx-front-domain-matches-mx-subdomain-with-include-subdomains-false",
+  "conformance/cases/mx.json#mx-uppercase-and-trailing-dot",
+  "conformance/cases/mx.json#mx-label-boundary-no-false-positive",
+  "conformance/cases/mx.json#mx-empty-records-passes",
 ]
 core = true
 
@@ -162,21 +201,34 @@ id = "disposable.domains.mx_memoization"
 upstream = "In-memory $mxCache of resolved MX targets, keyed by domain"
 status = "diverged"
 reason = "Targets are remembered per domain for a time to live (5 minutes by default) and at most 10,000 domains. PHP remembers every domain for the lifetime of the object, and a failed lookup is not remembered."
-tests = ["crates/core/tests/service.rs::targets_are_remembered_per_domain_not_per_verdict", "crates/core/tests/service.rs::the_mx_cache_is_bounded_and_expires"]
+tests = [
+  "crates/core/tests/service.rs::targets_are_remembered_per_domain_not_per_verdict",
+  "crates/core/tests/service.rs::the_mx_cache_is_bounded_and_expires",
+  "crates/core/tests/conformance.rs::mx_inspection_matches_php_except_where_the_port_differs_on_purpose",
+  "conformance/cases/mx.json#mx-memoization-and-resolver-reset",
+]
 
 [[ability]]
 id = "disposable.domains.mx_resolver"
 upstream = "DisposableDomains::setMxResolver(Closure $resolver)"
 status = "diverged"
-reason = "The resolver is given when the service is built (`Builder::mx_resolver`). A service is shared by every request, so a resolver swapped at runtime would change other requests."
-tests = ["crates/core/tests/service.rs::mx_targets_match_at_label_boundaries_whatever_the_subdomain_setting"]
+reason = "The resolver is given when the service is built (`Builder::mx_resolver`, or the provider's `mx_resolver`). A service is shared by every request, so a resolver swapped at runtime would change other requests."
+tests = [
+  "crates/core/tests/service.rs::mx_targets_match_at_label_boundaries_whatever_the_subdomain_setting",
+  "crates/core/tests/conformance.rs::mx_inspection_matches_php_except_where_the_port_differs_on_purpose",
+  "conformance/cases/mx.json#mx-resolver-override",
+]
 
 [[ability]]
 id = "disposable.domains.get_domains"
 upstream = "DisposableDomains::getDomains()"
 status = "diverged"
 reason = "`domains()` returns the list without the whitelist applied; the whitelist is applied when an address is checked, so changing it needs no cache flush. PHP removes the whitelisted entries when it loads the list."
-tests = ["crates/core/tests/service.rs::whitelist_wins_and_blacklist_adds"]
+tests = [
+  "crates/core/tests/service.rs::whitelist_wins_and_blacklist_adds",
+  "crates/core/tests/conformance.rs::matching_matches_php_except_where_the_port_differs_on_purpose",
+  "conformance/cases/matching.json#matching-get-domains-after-whitelist",
+]
 
 [[ability]]
 id = "disposable.domains.bootstrap"
@@ -187,27 +239,39 @@ status = "planned"
 id = "disposable.domains.get_whitelist"
 upstream = "DisposableDomains::getWhitelist()"
 status = "covered"
-tests = ["crates/core/tests/service.rs::whitelist_wins_and_blacklist_adds"]
+tests = [
+  "crates/core/tests/service.rs::whitelist_wins_and_blacklist_adds",
+  "conformance/cases/config.json#config-accessors-whitelist",
+]
 
 [[ability]]
 id = "disposable.domains.set_whitelist"
 upstream = "DisposableDomains::setWhitelist(array $whitelist)"
 status = "diverged"
-reason = "The whitelist is fixed when the service is built (`Builder::whitelist`). A service is shared by every request, so a whitelist changed at runtime would change other requests."
-tests = ["crates/core/tests/service.rs::whitelist_wins_and_blacklist_adds"]
+reason = "The whitelist is fixed when the service is built (`Builder::whitelist`, or the `DISPOSABLE_EMAIL_WHITELIST` setting). A service is shared by every request, so a whitelist changed at runtime would change other requests."
+tests = [
+  "crates/core/tests/service.rs::whitelist_wins_and_blacklist_adds",
+  "conformance/cases/config.json#config-accessors-whitelist",
+]
 
 [[ability]]
 id = "disposable.domains.get_include_subdomains"
 upstream = "DisposableDomains::getIncludeSubdomains()"
 status = "covered"
-tests = ["crates/core/tests/service.rs::subdomains_match_only_at_a_label_boundary_and_only_when_enabled"]
+tests = [
+  "crates/core/tests/service.rs::subdomains_match_only_at_a_label_boundary_and_only_when_enabled",
+  "conformance/cases/config.json#config-accessors-include-subdomains",
+]
 
 [[ability]]
 id = "disposable.domains.set_include_subdomains"
 upstream = "DisposableDomains::setIncludeSubdomains(bool $includeSubdomains)"
 status = "diverged"
-reason = "The setting is fixed when the service is built (`Builder::include_subdomains`). A service is shared by every request, so a setting changed at runtime would change other requests."
-tests = ["crates/core/tests/service.rs::subdomains_match_only_at_a_label_boundary_and_only_when_enabled"]
+reason = "The setting is fixed when the service is built (`Builder::include_subdomains`, or the `DISPOSABLE_EMAIL_INCLUDE_SUBDOMAINS` setting). A service is shared by every request, so a setting changed at runtime would change other requests."
+tests = [
+  "crates/core/tests/service.rs::subdomains_match_only_at_a_label_boundary_and_only_when_enabled",
+  "conformance/cases/config.json#config-accessors-include-subdomains",
+]
 
 # ---- Storage ----
 
@@ -220,6 +284,7 @@ tests = [
   "crates/core/tests/service.rs::loads_the_storage_file_else_the_bundled_list",
   "crates/core/tests/service.rs::the_newer_of_the_storage_file_and_the_bundled_list_wins",
   "crates/core/tests/service.rs::an_unusable_storage_file_falls_back_to_the_bundled_list",
+  "conformance/cases/matching.json#matching-single-label-custom-domain",
 ]
 core = true
 
@@ -247,7 +312,7 @@ tests = ["crates/core/tests/service.rs::loads_the_storage_file_else_the_bundled_
 id = "disposable.storage.set_path"
 upstream = "DisposableDomains::setStoragePath($path)"
 status = "diverged"
-reason = "The storage path is fixed when the service is built (`Builder::storage`). A service is shared by every request, so a path changed at runtime would change other requests."
+reason = "The storage path is fixed when the service is built (`Builder::storage`, or the `DISPOSABLE_EMAIL_STORAGE` setting). A service is shared by every request, so a path changed at runtime would change other requests."
 tests = ["crates/core/tests/service.rs::loads_the_storage_file_else_the_bundled_list"]
 
 # ---- Cache ----
@@ -288,7 +353,10 @@ status = "planned"
 id = "disposable.fetcher.contract"
 upstream = "Contracts\\Fetcher::handle($url): array"
 status = "covered"
-tests = ["crates/core/tests/service.rs::an_update_fetches_mergers_and_stores", "crates/core/tests/service.rs::a_failed_update_leaves_the_stored_list_untouched"]
+tests = [
+  "crates/core/tests/service.rs::an_update_fetches_mergers_and_stores",
+  "crates/core/tests/service.rs::a_failed_update_leaves_the_stored_list_untouched",
+]
 
 [[ability]]
 id = "disposable.fetcher.default"
