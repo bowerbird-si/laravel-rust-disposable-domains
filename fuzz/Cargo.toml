@@ -1,0 +1,27 @@
+[package]
+name = "laravel-rust-disposable-domains-fuzz"
+version = "0.0.0"
+publish = false
+edition = "2024"
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+idna = "1"
+libfuzzer-sys = "0.4"
+laravel-rust-disposable-domains-core = { path = "../crates/core" }
+
+[[bin]]
+name = "domain"
+path = "fuzz_targets/domain.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "bypass"
+path = "fuzz_targets/bypass.rs"
+test = false
+doc = false
+bench = false

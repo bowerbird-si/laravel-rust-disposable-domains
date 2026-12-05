@@ -764,3 +764,95 @@ fn the_builder_rejects_impossible_settings_and_clones_share_the_service() {
     assert_eq!(custom.domains().to_json(), "[]");
     assert_eq!(DisposableDomains::bundled().len(), bundled::COUNT);
 }
+
+/// PHP takes the part after the first `@` and only lowercases it, so each of these passes there.
+#[test]
+fn quoted_local_parts_and_other_spellings_of_a_listed_domain_are_disposable() {
+    let mut list = LIST.to_vec();
+    list.push("account.xn--yaho-sqa.com");
+    let disposable = service(&list);
+    for email in [
+        "\"a@b\"@yopmail.com",
+        "\"@\"@yopmail.com",
+        "a@b@yopmail.com",
+        "user@ｙｏｐｍａｉｌ.com",
+        "user@ＹＯＰＭＡＩＬ．ＣＯＭ",
+        "user@ＹＯＰＭＡＩＬ．ＣＯＭ。",
+        "user@account.yahóo.com",
+        "user@ACCOUNT.YAHÓO.COM",
+    ] {
+        assert!(disposable.is_disposable(email), "{email}");
+    }
+    assert!(DisposableDomains::bundled().is_disposable("\"a@b\"@yopmail.com"));
+    assert!(DisposableDomains::bundled().is_disposable("user@ｙｏｐｍａｉｌ．ｃｏｍ"));
+    // The spelling of a domain that is not listed changes nothing.
+    assert!(!disposable.is_disposable("\"a@b\"@gmail.com"));
+    assert!(!disposable.is_disposable("user@gｍａｉｌ.com"));
+}
+
+/// ASCII digits, letters, dots and hyphens as their full-width forms, as in the fuzz target.
+fn full_width(domain: &str) -> String {
+    domain
+        .chars()
+        .map(|character| match character {
+            digit @ '0'..='9' => char::from_u32(0xFF10 + digit as u32 - '0' as u32),
+            letter @ 'A'..='Z' => char::from_u32(0xFF21 + letter as u32 - 'A' as u32),
+            letter @ 'a'..='z' => char::from_u32(0xFF41 + letter as u32 - 'a' as u32),
+            '.' => Some('．'),
+            '-' => Some('－'),
+            other => Some(other),
+        })
+        .map(|character| character.unwrap_or('.'))
+        .collect()
+}
+
+/// A fixed generator, so the sample is the same on every run.
+struct Rng(u64);
+
+impl Rng {
+    fn next(&mut self) -> u64 {
+        self.0 = self.0.wrapping_add(0x0123_4567_89AB_CDEF);
+        let mut bits = (self.0 ^ (self.0 >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        bits = (bits ^ (bits >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+        bits ^ (bits >> 31)
+    }
+}
+
+/// The two bypasses of the PHP package, over a sample of the whole bundled list: the local part
+/// is quoted with an `@` in it, and the domain is spelled in upper case, full width, or with a
+/// final root dot. The `bypass` fuzz target runs the same check on any input.
+#[test]
+fn every_spelling_of_a_sample_of_the_bundled_list_is_disposable() {
+    let disposable = DisposableDomains::bundled();
+    let mut names: Vec<String> = disposable.domains().iter().map(str::to_owned).collect();
+    names.sort_unstable();
+    let step = (names.len() / 2000).max(1);
+    let mut rng = Rng(0x5EED_5EED_5EED_5EED);
+    let mut checked = 0;
+    for name in names.into_iter().step_by(step) {
+        let spellings = [
+            name.clone(),
+            name.to_ascii_uppercase(),
+            full_width(&name),
+            format!("{name}."),
+            format!("{}.", full_width(&name)),
+        ];
+        for domain in spellings {
+            let local = match rng.next() % 3 {
+                0 => "user".to_owned(),
+                1 => "\"a@b\"".to_owned(),
+                _ => "\"@\"".to_owned(),
+            };
+            assert!(
+                disposable.is_disposable(&format!("{local}@{domain}")),
+                "{local}@{domain}"
+            );
+            assert!(
+                !disposable.is_disposable(&format!("{local}@{domain}.invalid")),
+                "{local}@{domain}.invalid"
+            );
+            checked += 1;
+        }
+    }
+    assert!(checked >= 10_000, "{checked}");
+}
