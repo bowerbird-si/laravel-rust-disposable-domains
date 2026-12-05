@@ -1,6 +1,6 @@
 [package]
 name = "laravel-rust-disposable-domains"
-description = "Rust port of propaganistas/laravel-disposable-email: disposable email domain validator with updatable domain lists, whitelist/blacklist and optional MX inspection. Community package, not affiliated with Laravel."
+description = "Rust port of propaganistas/laravel-disposable-email: disposable email domain validator with updatable domain lists, whitelist/blacklist support, and optional MX record inspection. Community package, not affiliated with Laravel."
 documentation = "https://docs.rs/laravel-rust-disposable-domains"
 readme = "README.md"
 keywords = ["laravel", "disposable", "email", "validation", "propaganistas"]
@@ -11,10 +11,26 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
-homepage.workspace = true
 authors.workspace = true
 
+[features]
+default = ["bundled-domains", "mx"]
+## Ships the domain list bundled by propaganistas/laravel-disposable-email 3.0.1.
+bundled-domains = ["laravel-rust-disposable-domains-core/bundled-domains"]
+## Resolves mail exchangers with the operating system's DNS configuration.
+mx = ["laravel-rust-disposable-domains-core/hickory"]
+
 [dependencies]
+futures-util = { version = "0.3", default-features = false, features = ["std"] }
+laravel-rust = { version = "0.2", default-features = false }
+laravel-rust-disposable-domains-core = { path = "../core", version = "0.1.0", default-features = false }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", default-features = false, features = ["time"] }
+tracing = "0.1"
+
+[dev-dependencies]
+tokio = { version = "1", default-features = false, features = ["macros", "rt"] }
 
 [lints]
 workspace = true
