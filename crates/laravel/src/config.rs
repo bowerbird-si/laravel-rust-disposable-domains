@@ -12,7 +12,7 @@ const DEFAULT_STORAGE_FILE: &str = "framework/disposable_domains.json";
 
 /// The package's settings, PHP's `config/disposable-email.php`. Each field reads one environment
 /// variable; the application changes them in `with_config`, as for any other
-/// [section](laravel::config::Section).
+/// [section](derive@laravel::config::Section).
 ///
 /// ```
 /// use laravel_rust_disposable_domains::DisposableDomainsConfig;

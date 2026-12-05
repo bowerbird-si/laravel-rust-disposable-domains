@@ -1,33 +1,78 @@
 # laravel-rust-disposable-domains
 
 <!-- kit:badges -->
-[![CI](https://img.shields.io/github/actions/workflow/status/bowerbird-si/laravel-rust-disposable-domains/ci.yml?branch=main&style=flat&logo=githubactions&logoColor=white&label=CI)](https://github.com/bowerbird-si/laravel-rust-disposable-domains/actions/workflows/ci.yml) [![status: pre-release](https://img.shields.io/badge/status-pre--release-orange?style=flat)](#status-and-licence) [![docs](https://img.shields.io/badge/docs-guide-blue?style=flat&logo=readthedocs)](docs/index.md) [![PHP parity: partial](https://img.shields.io/badge/parity-partial%20%C2%B7%20105%20fixtures-yellow?style=flat&logo=php)](#php-parity) [![MSRV 1.99](https://img.shields.io/badge/MSRV-1.99-blue?style=flat&logo=rust)](#compatibility) [![Licence: MIT](https://img.shields.io/badge/licence-MIT-blue?style=flat)](LICENSE) [![unsafe forbidden](https://img.shields.io/badge/unsafe-forbidden-brightgreen?style=flat&logo=rust)](https://github.com/rust-secure-code/safety-dance/)
+[![CI](https://img.shields.io/github/actions/workflow/status/bowerbird-si/laravel-rust-disposable-domains/ci.yml?branch=main&style=flat&logo=githubactions&logoColor=white&label=CI)](https://github.com/bowerbird-si/laravel-rust-disposable-domains/actions/workflows/ci.yml) [![status: pre-release](https://img.shields.io/badge/status-pre--release-orange?style=flat)](#status-and-licence) [![docs](https://img.shields.io/badge/docs-guide-blue?style=flat&logo=readthedocs)](docs/index.md) [![PHP parity: full](https://img.shields.io/badge/parity-full%20%C2%B7%20105%20fixtures-brightgreen?style=flat&logo=php)](#php-parity) [![MSRV 1.99](https://img.shields.io/badge/MSRV-1.99-blue?style=flat&logo=rust)](#compatibility) [![Licence: MIT](https://img.shields.io/badge/licence-MIT-blue?style=flat)](LICENSE) [![unsafe forbidden](https://img.shields.io/badge/unsafe-forbidden-brightgreen?style=flat&logo=rust)](https://github.com/rust-secure-code/safety-dance/)
 <!-- /kit:badges -->
 
-Rust port of [`propaganistas/laravel-disposable-email`](https://github.com/Propaganistas/Laravel-Disposable-Email): disposable email domain validator for Laravel for Rust with updatable domain lists, whitelist/blacklist support, and optional MX record inspection.
-
-It aims to produce the same output as the PHP package on Laravel for Rust, and is tested against fixtures
-that PHP itself generates.
-
-**Status:** in development, not released yet.
+Rust port of [`propaganistas/laravel-disposable-email`](https://github.com/Propaganistas/Laravel-Disposable-Email): rejects email addresses on disposable email services, for Laravel for Rust. The domain list ships with the package, and `disposable:update` refreshes it without a new release. There is a whitelist, a blacklist and an optional check of the address's mail exchangers. It is tested against fixtures that the PHP package generates, and gives the same answers except for the differences listed below. It is not released yet.
 
 ## Quick start
+
+Add the crate:
 
 ```toml
 [dependencies]
 laravel-rust-disposable-domains = { git = "https://github.com/bowerbird-si/laravel-rust-disposable-domains" }
 ```
 
+Register the service provider and put the rule on a field. This is the program in
+[`crates/laravel/examples/quickstart.rs`](crates/laravel/examples/quickstart.rs); CI builds it. It needs a
+request to run.
+
 ```rust
-//! Quick start: the README shows this program, and CI builds and runs it.
+use laravel::validation::Valid;
+use laravel_rust_disposable_domains::{DisposableDomainsServiceProvider, Indisposable};
+
+#[laravel::input]
+#[validate(anyone)]
+struct Signup {
+    #[validate(required, email, Indisposable::new())]
+    email: String,
+}
+
+/// `POST /signup`: the handler runs once the address passed every rule.
+async fn signup(Valid(form): Valid<Signup>) -> String {
+    format!("signed up {}", form.email)
+}
 
 fn main() {
-    println!("laravel-rust-disposable-domains {}", laravel_rust_disposable_domains::version());
+    let _application = laravel::Application::configure()
+        .with_providers(|providers| {
+            providers.add(DisposableDomainsServiceProvider::new());
+        })
+        .with_routing(|routing, _| {
+            routing.web(|route| {
+                route.post("/signup", signup);
+            });
+        });
 }
 ```
 
-The same program is [`crates/laravel-rust-disposable-domains/examples/quickstart.rs`](crates/laravel-rust-disposable-domains/examples/quickstart.rs);
-CI builds and runs it.
+`Indisposable::with_mx()` also rejects an address whose domain is not on the list but whose mail exchanger
+is. It performs a DNS lookup during validation.
+
+The list is the one the PHP package 3.0.1 ships with: 109,388 domains. Refresh it from the configured
+sources as often as you like:
+
+```rust
+Application::configure().with_schedule(|schedule, _| {
+    schedule.command("disposable:update").daily();
+});
+```
+
+A running application picks the new list up within `DISPOSABLE_EMAIL_RELOAD_INTERVAL` minutes (15 by
+default). The [getting started guide](docs/getting-started.md) shows the rest.
+
+Without Laravel, `laravel-rust-disposable-domains-core` has the same matching with no framework:
+
+```rust
+use laravel_rust_disposable_domains_core::DisposableDomains;
+
+let disposable = DisposableDomains::bundled();
+
+assert!(disposable.is_disposable_domain("yopmail.com"));
+assert!(!disposable.is_disposable_domain("gmail.com"));
+```
 
 ## PHP parity
 
@@ -36,7 +81,7 @@ Follows [propaganistas/laravel-disposable-email](https://github.com/Propaganista
 
 | Parity level | Abilities | Covered | Diverged | Planned | PHP fixtures | Last verified |
 | --- | --- | --- | --- | --- | --- | --- |
-| partial | 53 | 12 | 10 | 31 | 105 | 2026-12-05 |
+| full | 53 | 34 | 19 | 0 | 105 | 2026-12-05 |
 
 Fixtures are generated by PHP itself: PHP 8.5, laravel/framework v13.45.0, orchestra/testbench v11.3.1, orchestra/testbench-core v11.6.2, propaganistas/laravel-disposable-email 3.0.1.
 
@@ -45,46 +90,108 @@ Every ability is listed in [`parity.toml`](parity.toml), with the tests that cov
 
 ## Differences from PHP
 
-Every deliberate difference is listed here, with its reason. The rows marked `diverged` in
-[`parity.toml`](parity.toml) are these.
+Every row marked `diverged` in [`parity.toml`](parity.toml) is listed here, and so is every fixture case
+where the port gives a different answer from PHP on purpose. The conformance tests name each of those
+cases.
 
-**Domain parsing.** The domain is the part after the *last* `@`; PHP takes the part after the first, so
-a quoted local part that holds an `@` (`"a@b"@yopmail.com`) hides a listed domain from it. Domains are
-normalised before they are compared: IDNA to ASCII, lowercase, and without a final root dot. PHP only
-lowercases, so `account.yahóo.com` (the listed `account.xn--yaho-sqa.com`) and `yopmail.com.` pass there.
-A listed domain `0` counts here; PHP treats `0` as no domain.
+**Domain parsing.** The domain is the part after the *last* `@`. PHP takes the part after the first, so
+an address whose quoted local part holds an `@` passes PHP's rule. Domains are normalised before they
+are compared: IDNA to ASCII, lowercase, and one final root dot removed. PHP only lowercases, so these
+pass PHP's rule and are rejected here: the Unicode spelling of a listed name (`account.yahóo.com` for
+`account.xn--yaho-sqa.com`), a full-width spelling (`ｙｏｐｍａｉｌ.com`), and a listed domain followed by a
+root dot (`yopmail.com.`). A listed domain `0` also counts here; PHP treats `0` as no domain. The
+fixtures record PHP's answer for each of these.
 
-**The whitelist always wins.** A whitelisted domain is never disposable, even when a listed parent
-domain or a listed mail exchanger matches it. PHP removes the exact entry from the list, so a whitelisted
+**The whitelist always wins.** A whitelisted domain is never disposable, even when a listed parent domain
+or a listed mail exchanger matches it. PHP removes the exact entry from the list, so a whitelisted
 subdomain is still rejected through its parent, and a whitelisted domain through its mail exchanger.
-The whitelist is applied when an address is checked, not when the list is loaded (`getDomains()` returns
-the list without it), so changing it needs no cache flush.
+Whitelist entries are normalised, so `YOPMAIL.COM` whitelists `yopmail.com`; PHP compares them as
+written. The whitelist is applied when an address is checked, not when the list is loaded, so changing it
+needs no cache flush, and it also applies to a list that came from the cache.
 
-**Settings are fixed when the service is built.** The whitelist, `include_subdomains`, the storage path,
-the cache key and the MX resolver come from the builder or the configuration. PHP's `setWhitelist`,
-`setIncludeSubdomains`, `setStoragePath`, `setCacheKey` and `setMxResolver` change the object at runtime,
-which a service shared by every request cannot do.
+**`getDomains()`** is `domains()`, and returns the list without the whitelist applied. PHP removes
+whitelisted entries when it loads the list.
 
-**MX inspection** asks DNS only for an address that is not on the list, drops the null MX (`.`), and
-checks the parents of every mail exchanger, including one equal to the address's own domain (PHP skips
-that one after removing duplicates). A failed lookup is logged and adds no exchanger, as PHP treats a
-`false` from `dns_get_record`. Remembered exchangers expire (5 minutes, at most 10,000 domains); PHP's
+**Settings are fixed when the service is built.** The whitelist, `include_subdomains`, the storage path
+and the MX resolver come from the configuration, or from the core crate's `Builder`; the cache key comes
+only from `DISPOSABLE_EMAIL_CACHE_KEY`. PHP's `setWhitelist`, `setIncludeSubdomains`, `setStoragePath`,
+`setCacheKey` and `setMxResolver` change the object at runtime, which a service shared by every request
+cannot do.
+
+**MX inspection** asks DNS only for an address whose domain is not on the list, drops the null MX (`.`),
+and checks the parents of every mail exchanger, including one equal to the address's own domain (PHP
+skips that one after removing duplicates). A failed lookup is logged and adds no exchanger, as PHP treats
+a `false` from `dns_get_record`. Remembered exchangers expire (5 minutes, at most 10,000 domains); PHP's
 `$mxCache` grows for the lifetime of the object.
 
 **Storage.** The storage file is written atomically, and its parent directory is created. A stored list
-becomes current at once, where PHP waits for `bootstrap()`. The service loads the newer of the storage
-file and the bundled list, where PHP always prefers the storage file, so a stale file can no longer
-shadow a newer release. A storage file that is not a list falls back to the bundled list; PHP throws a
-`TypeError`.
+becomes current at once, where PHP waits for `bootstrap()`. Storing a list does not touch the cache;
+PHP's `saveToStorage()` also forgets the cached list. A cached list older than the stored one is never
+used, and `flush_cache()` is a separate call. The service loads the newer of the storage file and the
+bundled list, where PHP always prefers the storage file, so a stale file can no longer shadow a newer
+release. A storage file that is not a list falls back to the bundled list; PHP throws a `TypeError`.
+After `flushStorage()` the list in effect stays until `reload()`, as in PHP.
 
-**The legacy `source` key is not read.** Only `sources` exists.
+**The cache.** PHP's cache entry always wins and lives forever. The framework's cache has no entry that
+never expires, so the port stores the list with the time it was updated, for a year
+(`DISPOSABLE_EMAIL_CACHE_TTL`), and uses the newest of the cached list, the storage file and the bundled
+list. A bare list in the cache, as PHP stores it, has no date and loses to every dated list. The whitelist
+applies to the cached list, where PHP skips it for one. A cached value that is not a list is forgotten.
+`publish()` is PHP's `saveToCache()`; an empty set stores nothing, as in PHP.
 
-**A blacklist.** `Builder::blacklist` adds domains that are disposable on top of the list. PHP has no
-such setting.
+**Fetching.** `LaravelFetcher` fetches `https` URLs only, follows no redirect, requires a `2xx` status,
+and stops at `DISPOSABLE_EMAIL_FETCH_MAX_BYTES` and `DISPOSABLE_EMAIL_FETCH_TIMEOUT`. A list must be an
+array of strings; PHP passes other elements along. Files are read by the service, from absolute paths
+only. PHP's `DefaultFetcher` reads anything `file_get_contents` can, including `http` URLs and PHP stream
+wrappers. A fetcher is given to the provider as a value (`DisposableDomainsServiceProvider::fetcher`),
+not named in the configuration as a class, so the type system does PHP's check that the class
+implements `Fetcher`.
+
+**The `disposable:update` command** stores the list sorted and without duplicates; PHP keeps the order of
+the sources and their duplicates. With no source at all, the command fails and stores nothing; PHP
+stores an empty list, after which every address passes. The legacy `source` key is not read: only
+`sources` exists. A source that cannot be used stops the application at boot; PHP reports it from the
+command.
+
+**The rule.** Laravel for Rust validates typed input, where a rule is a value: write `Indisposable::new()`
+in `#[validate(..)]`, where PHP writes the `indisposable` string. A disposable address fails with the
+built-in message "Disposable email addresses are not allowed.", the text PHP's `UPGRADING.md` tells
+applications to add to `validation.php`; PHP shows the untranslated `validation.indisposable` key without
+it. The message is not looked up in the translations; an application with a translated
+`validation.indisposable` sets its text with `Indisposable::new().message("..")`, which takes a
+`&'static str`. `Indisposable::with_mx()` is PHP's `indisposable:mx` and `inspectMxRecords()`; there are
+no string parameters to parse. Through a typed field, a value that is not a string fails with the
+framework's own message before the rule runs.
+
+**The provider.** The application registers `DisposableDomainsServiceProvider` in `with_providers`;
+there is no package auto-discovery. The settings are a typed section read from `DISPOSABLE_EMAIL_*`
+environment variables, so there is no configuration file to publish with `vendor:publish`. The facade is
+the `domains()` function, or `Inject<DisposableDomains>` in a handler, a command or a tick.
+
+**A blacklist.** `DISPOSABLE_EMAIL_BLACKLIST`, or `Builder::blacklist`, adds domains that are disposable
+on top of the list. PHP has no such setting.
 
 ## Installation and configuration
 
-See the [guide](docs/index.md).
+Add the crate and register the provider, as in the quick start. The settings are PHP's
+`config/disposable-email.php`, each read from one environment variable and changed in `with_config`
+through `DisposableDomainsConfig`:
+
+| Variable | Default | PHP setting |
+| --- | --- | --- |
+| `DISPOSABLE_EMAIL_SOURCES` | the jsDelivr URL of the disposable/disposable-email-domains list | `sources` |
+| `DISPOSABLE_EMAIL_STORAGE` | `storage/framework/disposable_domains.json` | `storage` |
+| `DISPOSABLE_EMAIL_WHITELIST` | none | `whitelist` |
+| `DISPOSABLE_EMAIL_INCLUDE_SUBDOMAINS` | `false` | `include_subdomains` |
+| `DISPOSABLE_EMAIL_CACHE` | `true` | `cache.enabled` |
+| `DISPOSABLE_EMAIL_CACHE_STORE` | the default store | `cache.store` |
+| `DISPOSABLE_EMAIL_CACHE_KEY` | `disposable_email:domains` | `cache.key` |
+
+The port adds `DISPOSABLE_EMAIL_BLACKLIST`, `DISPOSABLE_EMAIL_CACHE_TTL` (in minutes; a year),
+`DISPOSABLE_EMAIL_RELOAD_INTERVAL` (15 minutes; `0` turns it off), `DISPOSABLE_EMAIL_FETCH_TIMEOUT`
+(30 seconds), `DISPOSABLE_EMAIL_FETCH_MAX_BYTES` (16 MiB), `DISPOSABLE_EMAIL_MIN_DOMAINS` (1),
+`DISPOSABLE_EMAIL_MX_CACHE_TTL` (300 seconds) and `DISPOSABLE_EMAIL_MX_CACHE_SIZE` (10,000 domains). The
+[configuration page](docs/configuration.md) describes each one.
 
 ## Compatibility
 
@@ -92,11 +199,11 @@ See the [guide](docs/index.md).
 | Crate | Framework | MSRV |
 | --- | --- | --- |
 | `laravel-rust-disposable-domains-core` | none | 1.99 |
-| `laravel-rust-disposable-domains` | none | 1.99 |
+| `laravel-rust-disposable-domains` | `laravel-rust` 0.2 | 1.99 |
 <!-- /kit:compatibility -->
 
 <!-- kit:counts -->
-64 tests · 105 PHP fixtures · 2 fuzz targets (counted by `kit readme`)
+96 tests · 105 PHP fixtures · 2 fuzz targets (counted by `kit readme`)
 <!-- /kit:counts -->
 
 ## Contributing
@@ -108,7 +215,11 @@ sure, open an issue first.
 
 ## Credits
 
-Based on [propaganistas/laravel-disposable-email](https://github.com/Propaganistas/Laravel-Disposable-Email). Its licence notice is in [NOTICE](NOTICE).
+Based on [propaganistas/laravel-disposable-email](https://github.com/Propaganistas/Laravel-Disposable-Email)
+by Propaganistas. Its licence notice is in [NOTICE](NOTICE).
+
+The bundled domain list comes from [disposable/disposable-email-domains](https://github.com/disposable/disposable-email-domains),
+by way of the `domains.json` the PHP package 3.0.1 ships; its licence notice is in [NOTICE](NOTICE) too.
 
 ## Status and licence
 

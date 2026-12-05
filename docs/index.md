@@ -1,9 +1,13 @@
-# laravel-rust-disposable-domains
+# laravel-rust-disposable-domains guide
 
-Rust port of [`propaganistas/laravel-disposable-email`](https://github.com/Propaganistas/Laravel-Disposable-Email): disposable email domain validator for Laravel for Rust with updatable domain lists, whitelist/blacklist support, and optional MX record inspection.
+The guide for laravel-rust-disposable-domains, the Rust port of propaganistas/laravel-disposable-email for Laravel for Rust: it rejects email addresses on disposable email services.
 
 | If you want to… | Read |
 | --- | --- |
-| Install the package and use it for the first time | [Getting started](getting-started.md) |
-| Find the Rust equivalent of a PHP call | [Migrating from PHP](migrating-from-php.md) |
+| Install the crate and reject a first address | [Getting started](getting-started.md) |
+| Set the sources, the storage file, the whitelist and the cache | [Configuration](configuration.md) |
+| Refresh the list, on one server or on several | [Updating the list](updating-the-list.md) |
+| Reject an address through its mail exchangers | [MX inspection](mx-inspection.md) |
+| Move an app from the PHP package | [Migrating from PHP](migrating-from-php.md) |
+
 Community package, not affiliated with Laravel.

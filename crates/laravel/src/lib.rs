@@ -60,10 +60,12 @@ mod rule;
 pub use config::DisposableDomainsConfig;
 pub use fetcher::LaravelFetcher;
 pub use laravel_rust_disposable_domains_core::FetchFuture;
+#[cfg(feature = "bundled-domains")]
+pub use laravel_rust_disposable_domains_core::bundled;
 pub use laravel_rust_disposable_domains_core::testing;
 pub use laravel_rust_disposable_domains_core::{
     DEFAULT_SOURCE, Domains, FetchError, FetchRequest, Fetcher, ListSource, MxError, MxResolver, Source,
-    SourceError, bundled,
+    SourceError,
 };
 pub use manage::{cache_key, domains, flush_cache, flush_storage, publish, reload};
 pub use provider::DisposableDomainsServiceProvider;

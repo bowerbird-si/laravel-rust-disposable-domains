@@ -1,0 +1,42 @@
+tagline = "Disposable email domain validation for Laravel for Rust, ported from propaganistas/laravel-disposable-email"
+lead = "Rejects email addresses on disposable email services with a domain list that ships with the package and that disposable:update refreshes without a new release. It keeps the PHP package's settings, rule and command, closes three ways a listed domain passes its rule, and is tested against fixtures the PHP package generates."
+install = "cargo add laravel-rust-disposable-domains --git https://github.com/bowerbird-si/laravel-rust-disposable-domains"
+
+[[feature]]
+title = "The list ships with the package"
+text = "109,388 domains from the PHP package 3.0.1, with a whitelist, a blacklist and optional subdomain matching."
+
+[[feature]]
+title = "Refreshed without a release"
+text = "disposable:update fetches the configured sources, stores the list and publishes it to the cache; a running application picks it up within minutes."
+
+[[feature]]
+title = "MX inspection"
+text = "An option rejects an address whose mail exchanger is on the list, with the system's DNS resolver or your own."
+
+[[feature]]
+title = "Three bypasses closed"
+text = "A quoted local part holding an @, the Unicode spelling and a full-width spelling of a listed domain pass PHP's rule; the port rejects them."
+
+[[feature]]
+title = "Tested against PHP"
+text = "105 cases run through the PHP package and through the port, with every deliberate difference recorded."
+
+[[feature]]
+title = "Moving from PHP"
+text = "The guide maps every call of propaganistas/laravel-disposable-email to its Rust equivalent."
+
+[[example]]
+title = "Reject disposable addresses at sign-up"
+text = "Register the provider and put the rule on the field."
+lang = "rust"
+code = '''
+use laravel_rust_disposable_domains::Indisposable;
+
+#[laravel::input]
+#[validate(anyone)]
+struct Signup {
+    #[validate(required, email, Indisposable::new())]
+    email: String,
+}
+'''

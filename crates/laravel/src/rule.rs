@@ -23,8 +23,8 @@ use crate::DisposableDomains;
 /// ```
 ///
 /// As in PHP, the value must first pass the `email` rule: a value that is not an email address
-/// fails with that rule's message, so the rule needs no `email` of its own next to it. Put `bail`
-/// first on the field to show one message for an address that is both malformed and listed.
+/// fails with that rule's message and the list is not checked, so the rule needs no `email` of its
+/// own next to it.
 ///
 /// A disposable address fails with [`Indisposable::MESSAGE`], the text PHP's `UPGRADING.md` tells
 /// applications to add to `validation.php`; [`Indisposable::message`] replaces it. PHP relies on
