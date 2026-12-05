@@ -4,4 +4,4 @@
 set -eu
 cd "$(dirname "$0")/php"
 composer install --no-interaction --no-progress --quiet
-php generate.php
+php -d memory_limit=1G generate.php

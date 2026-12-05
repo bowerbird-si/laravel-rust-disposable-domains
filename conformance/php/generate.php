@@ -95,6 +95,8 @@ foreach ($caseFiles as $file) {
         } finally {
             removeDir($tmpDir);
         }
+            // Every case boots an application that loads the whole bundled list.
+            gc_collect_cycles();
 
         $results[] = [
             'id' => $case['id'],
