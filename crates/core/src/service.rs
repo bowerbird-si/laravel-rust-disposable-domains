@@ -1248,6 +1248,8 @@ struct MxCache {
     ttl: Duration,
     capacity: usize,
     entries: Mutex<MxEntries>,
+    /// The time now: the system's, or one a test sets.
+    clock: Option<Arc<dyn Fn() -> Instant + Send + Sync>>,
 }
 
 #[derive(Default)]
@@ -1262,6 +1264,22 @@ impl MxCache {
             ttl,
             capacity,
             entries: Mutex::new(MxEntries::default()),
+            clock: None,
+        }
+    }
+
+    fn now(&self) -> Instant {
+        self.clock.as_ref().map_or_else(Instant::now, |clock| clock())
+    }
+
+    #[cfg(test)]
+    /// A cache that tells the time by `clock`, for tests.
+    fn with_clock(ttl: Duration, capacity: usize, clock: Arc<dyn Fn() -> Instant + Send + Sync>) -> Self {
+        Self {
+            ttl,
+            capacity,
+            entries: Mutex::new(MxEntries::default()),
+            clock: Some(clock),
         }
     }
 
@@ -1271,7 +1289,7 @@ impl MxCache {
         }
         let mut entries = lock(&self.entries);
         let (fetched_at, targets) = entries.by_domain.get(domain)?;
-        if fetched_at.elapsed() > self.ttl {
+        if self.now().saturating_duration_since(*fetched_at) > self.ttl {
             entries.by_domain.remove(domain);
             entries.order.retain(|key| key.as_ref() != domain);
             return None;
@@ -1286,7 +1304,7 @@ impl MxCache {
         let mut entries = lock(&self.entries);
         if entries
             .by_domain
-            .insert(domain.into(), (Instant::now(), Arc::clone(&targets)))
+            .insert(domain.into(), (self.now(), Arc::clone(&targets)))
             .is_none()
         {
             entries.order.push_back(domain.into());
@@ -1315,4 +1333,30 @@ fn read<T>(lock: &RwLock<T>) -> RwLockReadGuard<'_, T> {
 
 fn write<T>(lock: &RwLock<T>) -> RwLockWriteGuard<'_, T> {
     lock.write().unwrap_or_else(PoisonError::into_inner)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn mx_entries_expire_by_the_clock() {
+        let now = Arc::new(Mutex::new(Instant::now()));
+        let clock = {
+            let now = Arc::clone(&now);
+            move || *now.lock().unwrap()
+        };
+        let cache = MxCache::with_clock(Duration::from_secs(60), 10, Arc::new(clock));
+        let targets: MxTargets = Arc::from(vec!["mx.example".into()]);
+        cache.insert("a.example", Arc::clone(&targets));
+        assert!(cache.get("a.example").is_some());
+
+        // The entry is there for the whole time to live, its last moment included.
+        *now.lock().unwrap() += Duration::from_secs(60);
+        assert!(cache.get("a.example").is_some());
+        // Past it the entry is gone, and it stays gone.
+        *now.lock().unwrap() += Duration::from_secs(1);
+        assert!(cache.get("a.example").is_none());
+        assert!(cache.get("a.example").is_none());
+    }
 }

@@ -287,7 +287,8 @@ status = "diverged"
 reason = "Targets are remembered per domain for a time to live (5 minutes by default) and at most 10,000 domains. PHP remembers every domain for the lifetime of the object, and keeps the empty answer of a failed lookup; the port asks DNS again after a failure."
 tests = [
   "crates/core/tests/service.rs::targets_are_remembered_per_domain_not_per_verdict",
-  "crates/core/tests/service.rs::the_mx_cache_is_bounded_and_expires",
+  "crates/core/src/service.rs::mx_entries_expire_by_the_clock",
+  "crates/core/tests/service.rs::the_mx_cache_is_bounded",
   "crates/core/tests/service.rs::a_failed_lookup_adds_no_exchanger_and_is_not_remembered",
   "crates/core/tests/conformance.rs::mx_inspection_matches_php_except_where_the_port_differs_on_purpose",
   "conformance/cases/mx.json#mx-memoization-and-resolver-reset",

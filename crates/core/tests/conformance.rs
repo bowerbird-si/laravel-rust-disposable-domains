@@ -11,7 +11,9 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use laravel_rust_disposable_domains_core::{DisposableDomains, Domains, MxFuture, MxResolver, bundled};
+use laravel_rust_disposable_domains_core::{
+    DisposableDomains, Domains, MxError, MxFuture, MxResolver, bundled,
+};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
@@ -278,21 +280,32 @@ fn run_matching(id: &str, input: &Value, expected: &Value) -> Result<(), String>
             )
         }
         "get_domains_filtered" => {
-            // PHP's `getDomains()` is the list without the whitelisted entries. The port keeps the
-            // list whole and applies the whitelist when it checks, so compare what is in effect.
+            // PHP's `getDomains()` is the list without the whitelisted entries. The port's
+            // `domains()` is the list as it came, whitelist included: the whitelist is applied
+            // when an address is checked. So the port's answer differs from PHP's on purpose.
             let disposable = builder(input, Resolver::default()).build().unwrap();
+            let port: BTreeSet<String> = disposable.domains().iter().map(str::to_owned).collect();
+            let listed: BTreeSet<String> = strings(&input["storage_domains"]).into_iter().collect();
             let whitelist: BTreeSet<String> = strings(&input["whitelist"]).into_iter().collect();
-            let domains = disposable.domains();
-            let effective: BTreeSet<&str> = domains
-                .iter()
-                .filter(|domain| !whitelist.contains(*domain))
-                .collect();
             let php: BTreeSet<String> = strings(&expected["domains"]).into_iter().collect();
-            let php: BTreeSet<&str> = php.iter().map(String::as_str).collect();
-            if effective == php {
+            // PHP left the whitelisted entries out, and only those.
+            let without_whitelist: BTreeSet<String> = listed.difference(&whitelist).cloned().collect();
+            let mut failures = Vec::new();
+            if port != listed {
+                failures.push(format!("the list in effect is not the stored list: {port:?}"));
+            }
+            if php != without_whitelist || without_whitelist.len() == listed.len() {
+                failures.push(format!("PHP {php:?}, stored {listed:?}, whitelist {whitelist:?}"));
+            }
+            for domain in &whitelist {
+                if disposable.is_disposable(&format!("a@{domain}")) {
+                    failures.push(format!("{domain} is disposable"));
+                }
+            }
+            if failures.is_empty() {
                 Ok(())
             } else {
-                Err(format!("{id}: PHP {php:?}, port {effective:?}"))
+                Err(format!("{id}: {}", failures.join("; ")))
             }
         }
         other => Err(format!("{id}: the core does not run `{other}`")),
@@ -317,10 +330,11 @@ async fn run_mx(id: &str, input: &Value, expected: &Value) -> Result<(), String>
     let disposable = builder(input, Resolver::from_case(input)).build().unwrap();
     let email = input["email"].as_str().unwrap();
     let [without, with, not_with, indisposable_with] = mx_overrides(id);
-    let with_mx = disposable
-        .is_disposable_with_mx(email)
-        .await
-        .map_err(|error| format!("{id}: {error}"))?;
+    // Each answer comes from the method PHP has, not from the opposite of another answer.
+    let answer = |result: Result<bool, MxError>| result.map_err(|error| format!("{id}: {error}"));
+    let with_mx = answer(disposable.is_disposable_with_mx(email).await)?;
+    let not_with_mx = answer(disposable.is_not_disposable_with_mx(email).await)?;
+    let indisposable_with_mx = answer(disposable.is_indisposable_with_mx(email).await)?;
     all(
         id,
         expected,
@@ -331,8 +345,8 @@ async fn run_mx(id: &str, input: &Value, expected: &Value) -> Result<(), String>
                 without,
             ),
             ("is_disposable_with_mx", with_mx, with),
-            ("is_not_disposable_with_mx", !with_mx, not_with),
-            ("is_indisposable_with_mx", !with_mx, indisposable_with),
+            ("is_not_disposable_with_mx", not_with_mx, not_with),
+            ("is_indisposable_with_mx", indisposable_with_mx, indisposable_with),
         ],
     )
 }

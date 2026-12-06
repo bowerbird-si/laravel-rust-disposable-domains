@@ -11,6 +11,7 @@ mod common;
 use std::collections::BTreeSet;
 use std::fs;
 use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use common::Scratch;
@@ -831,12 +832,19 @@ async fn run_storage(id: &str, input: &Value, expected: &Value) -> Result<(), St
 
 // ---- fetching and the command ----
 
-/// PHP's test fetcher answers every source; this one answers with the same two domains.
-struct TwoDomains;
+/// PHP's test fetcher answers every source. This one answers each source with the domain its URL
+/// names, so the stored list is PHP's, and it records every request it was given.
+#[derive(Clone, Default)]
+struct CustomFetcher {
+    requests: Arc<Mutex<Vec<String>>>,
+}
 
-impl Fetcher for TwoDomains {
-    fn fetch(&self, _request: FetchRequest<'_>) -> FetchFuture<'_> {
-        Box::pin(async move { Ok(br#"["custom-one.example","custom-two.example"]"#.to_vec()) })
+impl Fetcher for CustomFetcher {
+    fn fetch(&self, request: FetchRequest<'_>) -> FetchFuture<'_> {
+        let url = request.source().as_str().to_owned();
+        self.requests.lock().unwrap().push(url.clone());
+        let domain = url.rsplit('/').next().unwrap_or_default().to_owned();
+        Box::pin(async move { Ok(format!(r#"["{domain}"]"#).into_bytes()) })
     }
 }
 
@@ -844,6 +852,8 @@ impl Fetcher for TwoDomains {
 struct Run {
     exit_code: u8,
     output: String,
+    /// The sources the custom fetcher was asked for, in order.
+    requests: Vec<String>,
     storage: Option<BTreeSet<String>>,
     active: BTreeSet<String>,
 }
@@ -965,8 +975,33 @@ async fn run_command(id: &str, input: &Value, expected: &Value) -> Result<(), St
     }
     // The sources come from the configuration, so an empty list stays empty.
     let envs = [("DISPOSABLE_EMAIL_STORAGE", storage.display().to_string())];
+    let urls: Vec<String> = sources
+        .iter()
+        .filter(|source| source.starts_with("https://"))
+        .cloned()
+        .collect();
+    let fetcher = CustomFetcher::default();
     let provider = match input["fetcher"].as_str() {
-        Some("custom") => DisposableDomainsServiceProvider::new().fetcher(TwoDomains),
+        Some("custom") => DisposableDomainsServiceProvider::new().fetcher(fetcher.clone()),
+        Some("invalid") => {
+            // PHP's command checks that the fetcher class implements the contract while it runs.
+            // The port's provider takes a `Fetcher`, so an object that cannot fetch cannot be
+            // given: nothing runs, and the case checks PHP's answer.
+            let mut fails = Vec::new();
+            if expected["exit_code"] != json!(1) || expected["storage_contents"] != json!(["keep.example"]) {
+                differs!(fails, "{id}: PHP: {expected}");
+            }
+            if !strings(&expected["output_lines"])
+                .iter()
+                .any(|line| line.contains("should implement"))
+            {
+                differs!(
+                    fails,
+                    "{id}: PHP's output no longer names the contract: {expected}"
+                );
+            }
+            return finish(id, fails);
+        }
         _ => DisposableDomainsServiceProvider::new(),
     };
     let app = builder(&scratch, provider, &envs)
@@ -987,6 +1022,7 @@ async fn run_command(id: &str, input: &Value, expected: &Value) -> Result<(), St
     let port = Run {
         exit_code: run.exit_code(),
         output: format!("{}{}", run.output(), run.error_output()),
+        requests: fetcher.requests.lock().unwrap().clone(),
         storage: fs::read_to_string(&storage)
             .ok()
             .map(|text| set(&strings(&serde_json::from_str::<Value>(&text).unwrap()))),
@@ -1007,10 +1043,25 @@ async fn run_command(id: &str, input: &Value, expected: &Value) -> Result<(), St
                     port.output
                 );
             }
-            for line in strings(&expected["output_lines"]) {
-                if !port.output.contains(&line) {
-                    differs!(fails, "{id}: the output lacks `{line}`: {}", port.output);
-                }
+            // The same lines, in the same order, and nothing else.
+            let lines: Vec<String> = port
+                .output
+                .lines()
+                .map(str::trim)
+                .filter(|line| !line.is_empty())
+                .map(str::to_owned)
+                .collect();
+            if lines != strings(&expected["output_lines"]) {
+                differs!(
+                    fails,
+                    "{id}: PHP {:?}, port {:?}",
+                    expected["output_lines"],
+                    lines
+                );
+            }
+            // The custom fetcher was asked for every source once, in order.
+            if id == "command-update-custom-fetcher" && port.requests != urls {
+                differs!(fails, "{id}: asked for {:?}, not {urls:?}", port.requests);
             }
             // PHP keeps duplicates and the order of the sources; the port stores the list sorted and unique.
             if port.storage.as_ref() != Some(&stored) || port.active != stored {
@@ -1065,10 +1116,9 @@ async fn run_command(id: &str, input: &Value, expected: &Value) -> Result<(), St
             if expected["exit_code"] != json!(0) {
                 differs!(fails, "{id}: PHP: {expected}");
             }
-            let mut env = Env::default();
-            env.set(vec![(
-                "DISPOSABLE_EMAIL_SOURCE".to_owned(),
-                "https://lists.example.com/domains.json".to_owned(),
+            let env = Env::from_iter([(
+                "DISPOSABLE_EMAIL_SOURCE",
+                "https://lists.example.com/domains.json",
             )]);
             let config = DisposableDomainsConfig::from_env(&env);
             if config.sources != [DEFAULT_SOURCE] {
@@ -1077,13 +1127,6 @@ async fn run_command(id: &str, input: &Value, expected: &Value) -> Result<(), St
                     "{id}: the legacy variable changed the sources: {:?}",
                     config.sources
                 );
-            }
-        }
-        "command-update-invalid-fetcher-fails" => {
-            // PHP checks the class while the command runs; the port's provider takes a `Fetcher`, so an
-            // object without `fetch` cannot be given.
-            if expected["exit_code"] != json!(1) || expected["storage_contents"] != json!(["keep.example"]) {
-                differs!(fails, "{id}: PHP: {expected}");
             }
         }
         "command-update-unwritable-storage-fails" | "command-update-storage-is-a-directory-fails" => {

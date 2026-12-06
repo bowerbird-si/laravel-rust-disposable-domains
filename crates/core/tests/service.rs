@@ -347,7 +347,7 @@ async fn targets_are_remembered_per_domain_not_per_verdict() {
 }
 
 #[tokio::test]
-async fn the_mx_cache_is_bounded_and_expires() {
+async fn the_mx_cache_is_bounded() {
     let uncached = DisposableDomains::builder()
         .domains(Domains::new(LIST))
         .mx_cache(DEFAULT_MX_CACHE_TTL, 0)
@@ -373,18 +373,6 @@ async fn the_mx_cache_is_bounded_and_expires() {
         );
     }
     assert_eq!(calls.load(Ordering::SeqCst), 3);
-
-    let (resolver, calls) = CountingResolver::new(&[]);
-    let expiring = DisposableDomains::builder()
-        .domains(Domains::new(LIST))
-        .mx_cache(Duration::from_nanos(1), 10)
-        .mx_resolver(resolver)
-        .build()
-        .unwrap();
-    for _ in 0..2 {
-        assert!(!expiring.is_disposable_with_mx("user@a.example").await.unwrap());
-    }
-    assert_eq!(calls.load(Ordering::SeqCst), 2);
 }
 
 /// A directory that removes itself, with a storage path inside it.

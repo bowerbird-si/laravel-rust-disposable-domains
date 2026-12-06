@@ -335,6 +335,13 @@ mod tests {
             })),
             Err(StorageError::TooFew { count: 1, min: 5, .. })
         ));
+        // The date in the error is the file's own, read in the same call.
+        let modified_at = fs::metadata(&path)
+            .unwrap()
+            .modified()
+            .unwrap()
+            .duration_since(UNIX_EPOCH)
+            .unwrap();
         let dated = read_list(&path, 1024, |_, modified_at| {
             Err(ListError::DatedAhead {
                 updated_at: modified_at.unwrap_or_default(),
@@ -346,7 +353,7 @@ mod tests {
             format!(
                 "the list for `{}` is dated {} milliseconds after the Unix epoch, further ahead of the clock than a day",
                 path.display(),
-                stored.modified_at.unwrap_or_default()
+                modified_at.as_millis()
             )
         );
         let leftover: Vec<_> = fs::read_dir(path.parent().unwrap())

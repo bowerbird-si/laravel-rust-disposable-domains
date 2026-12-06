@@ -111,13 +111,7 @@ mod tests {
     use laravel::config::Env;
 
     fn from(vars: &[(&str, &str)]) -> DisposableDomainsConfig {
-        let mut env = Env::default();
-        env.set(
-            vars.iter()
-                .map(|(key, value)| (key.to_string(), value.to_string()))
-                .collect(),
-        );
-        DisposableDomainsConfig::from_env(&env)
+        DisposableDomainsConfig::from_env(&Env::from_iter(vars.iter().copied()))
     }
 
     #[test]
