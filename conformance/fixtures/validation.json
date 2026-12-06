@@ -56,16 +56,16 @@
         },
         {
             "id": "validation-rule-object-disposable-translated-message",
-            "ability": "disposable.rule.message",
+            "ability": "disposable.rule.translation",
             "input": {
                 "op": "validate",
                 "rule_object": true,
-                "translation": "Disposable email addresses are not allowed.",
+                "translation": "No throwaway addresses here.",
                 "value": "example@yopmail.com"
             },
             "expected": {
                 "passes": false,
-                "first_error": "Disposable email addresses are not allowed."
+                "first_error": "No throwaway addresses here."
             }
         },
         {
@@ -290,7 +290,7 @@
         },
         {
             "id": "validation-quoted-local-part-at-listed-domain",
-            "ability": "disposable.rule.validate",
+            "ability": "disposable.domains.parsing",
             "input": {
                 "op": "validate",
                 "rule": [
@@ -306,7 +306,7 @@
         },
         {
             "id": "validation-unicode-spelling-at-listed-domain",
-            "ability": "disposable.rule.validate",
+            "ability": "disposable.domains.parsing",
             "input": {
                 "op": "validate",
                 "rule": [
@@ -322,7 +322,7 @@
         },
         {
             "id": "validation-full-width-spelling-at-listed-domain",
-            "ability": "disposable.rule.validate",
+            "ability": "disposable.domains.parsing",
             "input": {
                 "op": "validate",
                 "rule": [

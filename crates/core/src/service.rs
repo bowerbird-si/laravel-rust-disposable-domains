@@ -1,14 +1,17 @@
+use std::borrow::Cow;
+
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::fmt;
+use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock, RwLockReadGuard, RwLockWriteGuard};
 use std::time::{Duration, Instant};
 
-use crate::domain::{email_domain, normalize_domain, parents};
+use crate::domain::{email_domain, normalize_borrowed, normalize_domain, parents};
 use crate::fetch::{FetchError, FetchRequest, Fetcher};
 use crate::list::{Domains, ParseError};
 use crate::mx::{MxError, MxResolver};
-use crate::source::{Source, SourceError};
+use crate::source::Source;
 use crate::storage::{self, FileState, StorageError};
 
 /// The source PHP's configuration ships with: the list of
@@ -26,12 +29,16 @@ pub const DEFAULT_MX_CACHE_TTL: Duration = Duration::from_secs(5 * 60);
 /// The default number of domains the MX cache, [`Builder::mx_cache`], remembers.
 pub const DEFAULT_MX_CACHE_CAPACITY: usize = 10_000;
 
+/// How far ahead of the clock ([`Builder::clock`]) a list from outside may be dated, in
+/// milliseconds: a day. A list dated further ahead was written by a server with a wrong clock, and
+/// would hold every later update back until that date passes.
+pub const MAX_CLOCK_SKEW: i64 = 24 * 60 * 60 * 1000;
+
 /// Where the list in effect came from.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum ListSource {
-    /// A list set in code: [`Builder::domains`], [`DisposableDomains::replace`], or an update
-    /// that could not be stored because no storage path is configured.
+    /// A list set in code: [`Builder::domains`] or [`DisposableDomains::replace`].
     Custom,
     /// The storage file.
     Storage(PathBuf),
@@ -53,6 +60,79 @@ impl fmt::Display for ListSource {
             ListSource::Empty => f.write_str("no list"),
         }
     }
+}
+
+/// A list with its date and its origin: what [`DisposableDomains::replace`],
+/// [`DisposableDomains::adopt`] and [`DisposableDomains::save`] take, and what
+/// [`DisposableDomains::snapshot`] returns.
+///
+/// ```
+/// use laravel_rust_disposable_domains_core::{Domains, ListSnapshot, ListSource};
+///
+/// let list = ListSnapshot::new(Domains::new(["yopmail.com"]), Some(1_796_105_642_000), ListSource::Custom);
+///
+/// assert_eq!(list.domains().len(), 1);
+/// assert_eq!(list.updated_at(), Some(1_796_105_642_000));
+/// assert_eq!(list.source(), &ListSource::Custom);
+/// ```
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ListSnapshot {
+    domains: Domains,
+    updated_at: Option<i64>,
+    source: ListSource,
+}
+
+impl ListSnapshot {
+    /// A list that was updated at `updated_at`, in milliseconds since the Unix epoch (`None` when
+    /// unknown), and that comes from `source`.
+    #[must_use]
+    pub fn new(domains: Domains, updated_at: Option<i64>, source: ListSource) -> Self {
+        Self {
+            domains,
+            updated_at,
+            source,
+        }
+    }
+
+    /// The domain names.
+    #[must_use]
+    pub fn domains(&self) -> &Domains {
+        &self.domains
+    }
+
+    /// When the list was updated, in milliseconds since the Unix epoch, when known.
+    #[must_use]
+    pub fn updated_at(&self) -> Option<i64> {
+        self.updated_at
+    }
+
+    /// Where the list came from.
+    #[must_use]
+    pub fn source(&self) -> &ListSource {
+        &self.source
+    }
+}
+
+/// Why a list was refused. The list in effect stays.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[non_exhaustive]
+pub enum ListError {
+    /// The list holds fewer domain names than the service accepts ([`Builder::min_domains`]).
+    #[error("the list holds {count} domain names, fewer than the minimum of {min}")]
+    TooFew {
+        /// The number of domain names in the list.
+        count: usize,
+        /// The minimum.
+        min: usize,
+    },
+    /// The list is dated further ahead of the clock than [`MAX_CLOCK_SKEW`].
+    #[error(
+        "the list is dated {updated_at} milliseconds after the Unix epoch, further ahead of the clock than a day"
+    )]
+    DatedAhead {
+        /// The list's date, in milliseconds since the Unix epoch.
+        updated_at: i64,
+    },
 }
 
 /// Why a [`DisposableDomains`] could not be built.
@@ -80,9 +160,6 @@ pub enum UpdateError {
     /// No source was given.
     #[error("no source is configured")]
     NoSources,
-    /// A source is not an `https` URL or the path of a file.
-    #[error("`{0}` is not a usable source: {1}")]
-    InvalidSource(String, #[source] SourceError),
     /// A source could not be fetched.
     #[error(transparent)]
     Fetch(#[from] FetchError),
@@ -93,7 +170,7 @@ pub enum UpdateError {
         path: PathBuf,
         /// What went wrong.
         #[source]
-        source: std::io::Error,
+        source: io::Error,
     },
     /// A source does not hold a list of domain names.
     #[error("the source `{source}` does not hold a domain list: {error}")]
@@ -112,6 +189,13 @@ pub enum UpdateError {
         /// The minimum.
         min: usize,
     },
+    /// The merged list is larger than the size limit ([`Builder::fetch_limits`]), so the storage
+    /// file could not be read back. Nothing is written.
+    #[error("the sources hold a list larger than the {limit}-byte limit")]
+    TooLarge {
+        /// The limit, in bytes.
+        limit: usize,
+    },
     /// The storage file could not be written.
     #[error(transparent)]
     Storage(#[from] StorageError),
@@ -123,6 +207,13 @@ pub enum UpdateError {
 /// Cloning is cheap: every clone shares the same list. The service is `Send` and `Sync`, and a
 /// list replaced on one clone is in effect on every clone at once.
 ///
+/// Every list has a date: when it was updated, in milliseconds since the Unix epoch, or none when
+/// unknown. The service keeps the newest. It loads one when it is built, and while it runs it
+/// takes a list from the storage file or from the cache only when that is newer than the list in
+/// effect ([`refresh`](Self::refresh), [`adopt`](Self::adopt)). An update,
+/// [`save`](Self::save), [`replace`](Self::replace) and [`reload`](Self::reload) are explicit, and
+/// change the list whatever the dates.
+///
 /// Create one with [`DisposableDomains::builder`].
 #[derive(Clone)]
 pub struct DisposableDomains {
@@ -132,11 +223,10 @@ pub struct DisposableDomains {
 struct Inner {
     policy: Policy,
     storage: Option<PathBuf>,
-    max_bytes: usize,
     timeout: Duration,
-    min_domains: usize,
+    limits: Limits,
     mx: Option<Mx>,
-    state: RwLock<Arc<Snapshot>>,
+    state: RwLock<Arc<State>>,
     /// Serialises everything that changes the storage file or the list in effect.
     writers: Mutex<()>,
 }
@@ -147,19 +237,80 @@ struct Policy {
     include_subdomains: bool,
 }
 
+/// What a list must be for the service to put it in effect.
+#[derive(Clone, Default)]
+struct Limits {
+    min_domains: usize,
+    max_bytes: usize,
+    clock: Option<Clock>,
+}
+
+/// The time now, in milliseconds since the Unix epoch.
+type Clock = Arc<dyn Fn() -> i64 + Send + Sync>;
+
+impl Limits {
+    /// Whether a list from outside may be used: enough domain names, and not dated further ahead
+    /// of the clock than [`MAX_CLOCK_SKEW`].
+    fn check(&self, domains: &Domains, updated_at: Option<i64>) -> Result<(), ListError> {
+        self.check_count(domains)?;
+        if let (Some(now), Some(updated_at)) = (self.clock.as_deref(), updated_at)
+            && updated_at > now() + MAX_CLOCK_SKEW
+        {
+            return Err(ListError::DatedAhead { updated_at });
+        }
+        Ok(())
+    }
+
+    /// Whether the list is allowed to be put in effect at all: enough domain names.
+    fn check_count(&self, domains: &Domains) -> Result<(), ListError> {
+        let count = domains.len();
+        if count < self.min_domains {
+            return Err(ListError::TooFew {
+                count,
+                min: self.min_domains,
+            });
+        }
+        Ok(())
+    }
+
+    /// The size limit, when the list stored as JSON is larger than it.
+    fn exceeds_size(&self, json: &str) -> Option<usize> {
+        (json.len() > self.max_bytes).then_some(self.max_bytes)
+    }
+}
+
 struct Mx {
     resolver: Box<dyn MxResolver>,
     cache: MxCache,
 }
 
 #[derive(Clone)]
-pub(crate) struct Snapshot {
+pub(crate) struct State {
     pub(crate) domains: Domains,
-    /// When the list was updated, in seconds since the Unix epoch; `None` when unknown.
+    /// When the list was updated, in milliseconds since the Unix epoch; `None` when unknown.
     pub(crate) updated_at: Option<i64>,
     pub(crate) source: ListSource,
     /// What the service last saw of the storage file.
     pub(crate) file: FileState,
+}
+
+impl State {
+    fn list(&self) -> ListSnapshot {
+        ListSnapshot {
+            domains: self.domains.clone(),
+            updated_at: self.updated_at,
+            source: self.source.clone(),
+        }
+    }
+
+    fn with_list(list: ListSnapshot, file: FileState) -> Self {
+        Self {
+            domains: list.domains,
+            updated_at: list.updated_at,
+            source: list.source,
+            file,
+        }
+    }
 }
 
 impl DisposableDomains {
@@ -183,11 +334,13 @@ impl DisposableDomains {
     /// ```
     #[must_use]
     pub fn bundled() -> Self {
-        Builder::default().assemble(bundled_snapshot().unwrap_or_else(empty_snapshot))
+        let state = bundled_snapshot().unwrap_or_else(empty_state);
+        Builder::default().assemble(Limits::default(), state)
     }
 
     /// Whether `email` is on a disposable email service. A value without a domain, or with a
-    /// domain that is not a DNS name, is not disposable. PHP's `DisposableDomains::isDisposable`
+    /// domain that is not a DNS name, is not disposable here; the Laravel adapter's validation
+    /// rule rejects such an address instead of passing it. PHP's `DisposableDomains::isDisposable`
     /// with `$checkMx = false`.
     pub fn is_disposable(&self, email: &str) -> bool {
         email_domain(email).is_some_and(|domain| self.is_disposable_domain(domain))
@@ -207,12 +360,12 @@ impl DisposableDomains {
     }
 
     /// Whether `domain`, or with `include_subdomains` one of its parents, is on the list or the
-    /// blacklist.
+    /// blacklist. A domain that is not a DNS name is not disposable.
     pub fn is_disposable_domain(&self, domain: &str) -> bool {
-        let Some(host) = normalize_domain(domain) else {
+        let Some(host) = normalize_borrowed(domain) else {
             return false;
         };
-        self.blocked(&self.snapshot(), &host, self.inner.policy.include_subdomains)
+        self.blocked(&self.state(), &host, self.inner.policy.include_subdomains)
     }
 
     /// [`DisposableDomains::is_disposable`], and when the address is not on the list, also
@@ -220,10 +373,11 @@ impl DisposableDomains {
     /// checks parents, whatever `include_subdomains` says. PHP's `isDisposable($email, true)`.
     ///
     /// The list is checked first, so a listed address costs no DNS query. A domain with no MX
-    /// record, and a lookup that fails (which is logged), add no exchanger. An error means MX
-    /// inspection is not available at all.
+    /// record, and a lookup that fails (which is logged), add no exchanger; a failed lookup is
+    /// not remembered, so the next check asks DNS again. An error means MX inspection is not
+    /// available at all.
     pub async fn is_disposable_with_mx(&self, email: &str) -> Result<bool, MxError> {
-        match email_domain(email).and_then(normalize_domain) {
+        match email_domain(email).and_then(normalize_borrowed) {
             Some(host) => self.matches_with_mx(host).await,
             None => Ok(false),
         }
@@ -241,7 +395,7 @@ impl DisposableDomains {
 
     /// [`DisposableDomains::is_disposable_domain`] with the mail exchangers checked too.
     pub async fn is_disposable_domain_with_mx(&self, domain: &str) -> Result<bool, MxError> {
-        match normalize_domain(domain) {
+        match normalize_borrowed(domain) {
             Some(host) => self.matches_with_mx(host).await,
             None => Ok(false),
         }
@@ -272,10 +426,16 @@ impl DisposableDomains {
         self.with_active(|active| active.source.clone())
     }
 
-    /// When the list in effect was updated, in seconds since the Unix epoch, when known.
+    /// When the list in effect was updated, in milliseconds since the Unix epoch, when known.
     #[must_use]
     pub fn updated_at(&self) -> Option<i64> {
         self.with_active(|active| active.updated_at)
+    }
+
+    /// The list in effect with its date and its origin, read together.
+    #[must_use]
+    pub fn snapshot(&self) -> ListSnapshot {
+        self.with_active(State::list)
     }
 
     /// The storage path, when one is configured.
@@ -312,45 +472,60 @@ impl DisposableDomains {
         &self.inner.policy.blacklist
     }
 
-    /// Makes `domains` the list in effect, whatever its date. PHP's `setWhitelist` and the other
+    /// Makes `list` the list in effect, whatever its date. The list must hold at least
+    /// [`min_domains`](Builder::min_domains) domain names: an empty list would let every address
+    /// pass, so it is refused like any list that is too small. PHP's `setWhitelist` and the other
     /// setters change the service in place; here the whitelist and the subdomain setting are
     /// fixed, and this is the way to change the list.
-    pub fn replace(&self, domains: Domains, updated_at: Option<i64>, source: ListSource) {
+    pub fn replace(&self, list: ListSnapshot) -> Result<(), ListError> {
+        self.inner.limits.check_count(&list.domains)?;
         let _writer = lock(&self.inner.writers);
-        self.swap(Snapshot {
-            domains,
-            updated_at,
-            source,
-            file: self.file_state(),
-        });
+        self.swap(State::with_list(list, self.file_state()));
+        Ok(())
     }
 
-    /// Makes `domains` the list in effect when it is not older than the current one: the Laravel
-    /// adapter uses it for a list published through the cache. Returns whether the list changed.
-    pub fn adopt(&self, domains: Domains, updated_at: Option<i64>, source: ListSource) -> bool {
+    /// Makes `list` the list in effect when it is newer than the list in effect, and the service
+    /// accepts it: at least [`min_domains`](Builder::min_domains) domain names, and not dated more
+    /// than [`MAX_CLOCK_SKEW`] ahead of the clock ([`Builder::clock`]). Returns whether the list
+    /// changed. A list is newer when its date is later; a list without a date, and a list with
+    /// the same date, never replace a loaded list. The Laravel adapter uses this for a list
+    /// published through the cache.
+    pub fn adopt(&self, list: ListSnapshot) -> Result<bool, ListError> {
+        self.inner.limits.check(&list.domains, list.updated_at)?;
         let _writer = lock(&self.inner.writers);
-        self.adopt_locked(domains, updated_at, source)
+        Ok(self.adopt_checked(list))
     }
 
     /// Reads the storage file again when it changed since the service last looked, and makes its
-    /// list current when it is not older than the list in effect. Returns whether the list
-    /// changed. A file that disappeared leaves the list in effect alone.
+    /// list current when it is newer than the list in effect and the service accepts it, as
+    /// [`DisposableDomains::adopt`] does. Returns whether the list changed.
+    ///
+    /// A file that disappeared leaves the list in effect alone, and so does a list that was set in
+    /// code without a date: there is nothing to compare it with. Only an update, [`save`](Self::save),
+    /// [`replace`](Self::replace) or [`reload`](Self::reload) changes that list.
     pub fn refresh(&self) -> Result<bool, StorageError> {
         let _writer = lock(&self.inner.writers);
         let Some(path) = self.inner.storage.as_deref() else {
             return Ok(false);
         };
+        let set_in_code =
+            self.with_active(|active| active.updated_at.is_none() && active.source == ListSource::Custom);
+        if set_in_code {
+            return Ok(false);
+        }
         let state = storage::state(path);
         if self.with_active(|active| active.file == state) {
             return Ok(false);
         }
         let changed = if let FileState::Present(..) = state {
-            let stored = storage::read_list(path, self.inner.max_bytes)?;
-            self.adopt_locked(
+            let stored = storage::read_list(path, self.inner.limits.max_bytes, |domains, modified_at| {
+                self.inner.limits.check(domains, modified_at)
+            })?;
+            self.adopt_checked(ListSnapshot::new(
                 stored.domains,
                 stored.modified_at,
                 ListSource::Storage(path.to_path_buf()),
-            )
+            ))
         } else {
             false
         };
@@ -358,54 +533,73 @@ impl DisposableDomains {
         Ok(changed)
     }
 
-    /// Loads the list the way the service loads it when it is built, whatever the dates: the
-    /// storage file's list, or else the bundled list. PHP's `bootstrap()` reloads from the cache
-    /// first; that part belongs to the Laravel adapter. Without a storage file and without the
-    /// bundled list, the list in effect stays. Returns where the list in effect comes from.
+    /// Loads the list the way the service loads it when it is built, but takes the storage file's
+    /// list whatever its date: the storage file's list, or else the bundled list. PHP's
+    /// `bootstrap()` reloads from the cache first; that part belongs to the Laravel adapter.
+    /// Without a storage file and without the bundled list, the list in effect stays. Returns
+    /// where the list in effect comes from.
+    ///
+    /// The storage file's list must still be one the service accepts: a file that cannot be read,
+    /// or that holds fewer than [`min_domains`](Builder::min_domains) domain names, is an error
+    /// and the list in effect stays.
     pub fn reload(&self) -> Result<ListSource, StorageError> {
         let _writer = lock(&self.inner.writers);
         let path = self.inner.storage.as_deref();
-        let state = path.map(storage::state).unwrap_or(FileState::Unknown);
-        let snapshot = match (path, state) {
+        let file = path.map(storage::state).unwrap_or(FileState::Unknown);
+        let state = match (path, file) {
             (Some(path), FileState::Present(..)) => {
-                let stored = storage::read_list(path, self.inner.max_bytes)?;
-                Snapshot {
+                let stored = storage::read_list(path, self.inner.limits.max_bytes, |domains, _| {
+                    self.inner.limits.check_count(domains)
+                })?;
+                State {
                     domains: stored.domains,
                     updated_at: stored.modified_at,
                     source: ListSource::Storage(path.to_path_buf()),
                     file: stored.state,
                 }
             }
-            (_, state) => match bundled_snapshot() {
-                Some(mut snapshot) => {
-                    snapshot.file = state;
-                    snapshot
-                }
-                None => return Ok(self.with_active(|active| active.source.clone())),
+            (_, file) => match bundled_snapshot() {
+                Some(state) => State { file, ..state },
+                None => return Ok(self.list_source()),
             },
         };
-        let source = snapshot.source.clone();
-        self.swap(snapshot);
+        let source = state.source.clone();
+        self.swap(state);
         Ok(source)
     }
 
-    /// Stores `domains` in the storage file and makes it current when it is not older than the
-    /// list in effect. Returns whether the list in effect changed. PHP's `saveToStorage($domains)`
-    /// stores without changing the list in memory until `bootstrap()` runs, and writes the file in
-    /// place; here the write is atomic.
-    pub fn save(&self, domains: &Domains, updated_at: i64) -> Result<bool, StorageError> {
-        let _writer = lock(&self.inner.writers);
+    /// Stores `list` in the storage file and makes it the list in effect, whatever the dates: the
+    /// caller decides. The list must hold at least [`min_domains`](Builder::min_domains) domain
+    /// names and fit the size limit ([`Builder::fetch_limits`]); nothing is written otherwise.
+    /// After the save the list in effect comes from the storage file, whatever origin it had.
+    /// PHP's `saveToStorage($domains)` stores without changing the list in memory until
+    /// `bootstrap()` runs, and writes the file in place; here the write is atomic.
+    pub fn save(&self, list: ListSnapshot) -> Result<(), StorageError> {
         let path = self
             .inner
             .storage
             .as_deref()
             .ok_or(StorageError::NotConfigured)?
             .to_path_buf();
-        storage::write(&path, domains.to_json().as_bytes())?;
-        let state = storage::state(&path);
-        let changed = self.adopt_locked(domains.clone(), Some(updated_at), ListSource::Storage(path));
-        self.set_file_state(state);
-        Ok(changed)
+        self.inner
+            .limits
+            .check_count(&list.domains)
+            .map_err(|error| StorageError::refused(&path, error))?;
+        let json = list.domains.to_json();
+        if let Some(limit) = self.inner.limits.exceeds_size(&json) {
+            return Err(StorageError::TooLarge {
+                path: path.clone(),
+                limit,
+            });
+        }
+        let _writer = lock(&self.inner.writers);
+        storage::write(&path, json.as_bytes())?;
+        let source = ListSource::Storage(path.clone());
+        self.swap(State::with_list(
+            ListSnapshot { source, ..list },
+            storage::state(&path),
+        ));
+        Ok(())
     }
 
     /// Deletes the storage file, when it exists. The list in effect stays until it is replaced,
@@ -422,7 +616,7 @@ impl DisposableDomains {
     /// effect stays: follow with [`DisposableDomains::commit_update`], or call
     /// [`DisposableDomains::update`] to do both. Any failure leaves nothing behind.
     ///
-    /// Reading a file source blocks the thread until the file is read.
+    /// Reading a file source blocks the thread until the file is read; only a regular file is read.
     pub async fn fetch_sources<'a>(
         &self,
         fetcher: &'a (impl Fetcher + ?Sized),
@@ -431,29 +625,38 @@ impl DisposableDomains {
         if sources.is_empty() {
             return Err(UpdateError::NoSources);
         }
+        let max_bytes = self.inner.limits.max_bytes;
         let mut merged = HashSet::new();
         let mut per_source = Vec::with_capacity(sources.len());
         let mut skipped = 0;
         for source in sources {
-            let url = source.as_str().to_owned();
+            // Errors name the source without its query, which may hold a token.
+            let url = source.redacted();
             let bytes = match source.file_path() {
-                Some(path) => {
-                    storage::read_bytes(path, self.inner.max_bytes).map_err(|source| UpdateError::Read {
-                        path: path.to_path_buf(),
-                        source,
-                    })?
+                Some(path) => storage::read_bytes(path, max_bytes).map_err(|source| UpdateError::Read {
+                    path: path.to_path_buf(),
+                    source,
+                })?,
+                None => {
+                    let bytes = fetcher
+                        .fetch(FetchRequest::new(source, max_bytes, self.inner.timeout))
+                        .await
+                        .map_err(|error| UpdateError::Fetch(rebased(error, &url)))?;
+                    // The fetcher is told the limit; one that is written by hand may not keep it.
+                    if bytes.len() > max_bytes {
+                        return Err(UpdateError::Fetch(FetchError::TooLarge {
+                            url: url.clone(),
+                            limit: max_bytes,
+                        }));
+                    }
+                    bytes
                 }
-                None => fetcher
-                    .fetch(FetchRequest::new(
-                        source,
-                        self.inner.max_bytes,
-                        self.inner.timeout,
-                    ))
-                    .await
-                    .map_err(|error| UpdateError::Fetch(rebased(error, &url)))?,
             };
-            let (domains, invalid) = Domains::parse_json_counting(&bytes)
-                .map_err(|error| UpdateError::Parse { source: url, error })?;
+            let (domains, invalid) =
+                Domains::parse_json_counting(&bytes).map_err(|error| UpdateError::Parse {
+                    source: url.clone(),
+                    error,
+                })?;
             skipped += invalid;
             per_source.push((source.clone(), domains.len()));
             merged.extend(domains.iter().map(Box::from));
@@ -465,22 +668,26 @@ impl DisposableDomains {
         })
     }
 
-    /// Stores a fetched list in the storage file and makes it the list in effect. A list smaller
-    /// than the minimum ([`Builder::min_domains`]) is refused before anything is written.
+    /// Stores a fetched list in the storage file and makes it the list in effect, whatever the
+    /// dates. A list smaller than the minimum ([`Builder::min_domains`]), or one that does not fit
+    /// the size limit ([`Builder::fetch_limits`]), is refused before anything is written.
     ///
     /// Writing blocks the thread until the file is on disk.
     pub fn commit_update(&self, fetched: &Fetched, updated_at: i64) -> Result<UpdateReport, UpdateError> {
         let count = fetched.domains.len();
-        if count < self.inner.min_domains {
-            return Err(UpdateError::TooFew {
-                count,
-                min: self.inner.min_domains,
-            });
+        let min = self.inner.limits.min_domains;
+        if count < min {
+            return Err(UpdateError::TooFew { count, min });
+        }
+        // A list that does not fit could not be read back from the storage file.
+        let json = fetched.domains.to_json();
+        if let Some(limit) = self.inner.limits.exceeds_size(&json) {
+            return Err(UpdateError::TooLarge { limit });
         }
         let _writer = lock(&self.inner.writers);
         let stored = match self.inner.storage.as_deref() {
             Some(path) => {
-                storage::write(path, fetched.domains.to_json().as_bytes())?;
+                storage::write(path, json.as_bytes())?;
                 Some(path.to_path_buf())
             }
             None => None,
@@ -489,15 +696,17 @@ impl DisposableDomains {
             Some(path) => ListSource::Storage(path.clone()),
             None => ListSource::Custom,
         };
-        self.swap(Snapshot {
-            domains: fetched.domains.clone(),
-            updated_at: Some(updated_at),
-            source,
-            file: stored
+        self.swap(State::with_list(
+            ListSnapshot {
+                domains: fetched.domains.clone(),
+                updated_at: Some(updated_at),
+                source,
+            },
+            stored
                 .as_deref()
                 .map(storage::state)
                 .unwrap_or(FileState::Unknown),
-        });
+        ));
         Ok(UpdateReport {
             updated_at,
             domains: count,
@@ -521,15 +730,16 @@ impl DisposableDomains {
     }
 
     /// Forgets the remembered mail exchangers. They are otherwise remembered for the time to live
-    /// of the MX cache, and never across a change of list: the cache holds targets, not verdicts.
+    /// of the MX cache, also across a change of list: the cache holds targets, never verdicts, so
+    /// every check matches the targets against the list in effect.
     pub fn clear_mx_cache(&self) {
         if let Some(mx) = &self.inner.mx {
             mx.cache.clear();
         }
     }
 
-    async fn matches_with_mx(&self, host: String) -> Result<bool, MxError> {
-        let active = self.snapshot();
+    async fn matches_with_mx(&self, host: Cow<'_, str>) -> Result<bool, MxError> {
+        let active = self.state();
         let policy = &self.inner.policy;
         if policy.whitelist.has(&host) {
             return Ok(false);
@@ -543,11 +753,12 @@ impl DisposableDomains {
         if let Some(targets) = mx.cache.get(&host) {
             return Ok(targets.iter().any(|target| self.blocked(&active, target, true)));
         }
-        let targets: MxTargets = match mx.resolver.mx_hosts(host.clone()).await {
+        let targets: MxTargets = match mx.resolver.mx_hosts(host.to_string()).await {
             Ok(records) => Arc::from(normalize_targets(records)),
             Err(error) => {
                 tracing::warn!(domain = %host, %error, "the MX lookup failed; the domain is treated as having no mail exchangers");
-                Arc::from(Vec::new())
+                // Not remembered: the next check asks DNS again, as it would without a cache.
+                return Ok(false);
             }
         };
         let disposable = targets.iter().any(|target| self.blocked(&active, target, true));
@@ -557,7 +768,7 @@ impl DisposableDomains {
 
     /// Whether `host` is disposable: not whitelisted, and on the list or the blacklist itself
     /// or, when `walk`, through a parent that is not whitelisted.
-    fn blocked(&self, active: &Snapshot, host: &str, walk: bool) -> bool {
+    fn blocked(&self, active: &State, host: &str, walk: bool) -> bool {
         let policy = &self.inner.policy;
         if policy.whitelist.has(host) {
             return false;
@@ -566,26 +777,24 @@ impl DisposableDomains {
         listed(host) || (walk && parents(host).any(|parent| !policy.whitelist.has(parent) && listed(parent)))
     }
 
-    fn adopt_locked(&self, domains: Domains, updated_at: Option<i64>, source: ListSource) -> bool {
-        let order = |at: Option<i64>| at.unwrap_or(i64::MIN);
-        if order(updated_at) < order(self.with_active(|active| active.updated_at)) {
+    /// [`DisposableDomains::adopt`] for a caller that holds the writer lock and has checked the
+    /// list.
+    fn adopt_checked(&self, list: ListSnapshot) -> bool {
+        let (nothing_loaded, active) =
+            self.with_active(|active| (active.source == ListSource::Empty, active.updated_at));
+        if !nothing_loaded && !newer(list.updated_at, active) {
             return false;
         }
-        self.swap(Snapshot {
-            domains,
-            updated_at,
-            source,
-            file: self.file_state(),
-        });
+        self.swap(State::with_list(list, self.file_state()));
         true
     }
 
-    fn snapshot(&self) -> Arc<Snapshot> {
+    fn state(&self) -> Arc<State> {
         Arc::clone(&read(&self.inner.state))
     }
 
-    fn with_active<T>(&self, read: impl FnOnce(&Snapshot) -> T) -> T {
-        read(&self.snapshot())
+    fn with_active<T>(&self, read: impl FnOnce(&State) -> T) -> T {
+        read(&self.state())
     }
 
     fn file_state(&self) -> FileState {
@@ -600,8 +809,18 @@ impl DisposableDomains {
         }
     }
 
-    fn swap(&self, snapshot: Snapshot) {
-        *write(&self.inner.state) = Arc::new(snapshot);
+    fn swap(&self, state: State) {
+        *write(&self.inner.state) = Arc::new(state);
+    }
+}
+
+/// Whether `updated_at` is later than the date of the list in effect. A list without a date is
+/// never newer.
+fn newer(updated_at: Option<i64>, active: Option<i64>) -> bool {
+    match (updated_at, active) {
+        (Some(updated_at), Some(active)) => updated_at > active,
+        (Some(_), None) => true,
+        (None, _) => false,
     }
 }
 
@@ -654,7 +873,7 @@ pub struct UpdateReport {
 }
 
 impl UpdateReport {
-    /// The time the list was given, in seconds since the Unix epoch.
+    /// The time the list was given, in milliseconds since the Unix epoch.
     #[must_use]
     pub fn updated_at(&self) -> i64 {
         self.updated_at
@@ -700,6 +919,7 @@ pub struct Builder {
     max_bytes: usize,
     timeout: Duration,
     min_domains: usize,
+    clock: Option<Clock>,
 }
 
 impl Default for Builder {
@@ -717,6 +937,7 @@ impl Default for Builder {
             max_bytes: DEFAULT_MAX_BYTES,
             timeout: DEFAULT_FETCH_TIMEOUT,
             min_domains: 1,
+            clock: None,
         }
     }
 }
@@ -734,6 +955,7 @@ impl fmt::Debug for Builder {
             .field("max_bytes", &self.max_bytes)
             .field("timeout", &self.timeout)
             .field("min_domains", &self.min_domains)
+            .field("clock", &self.clock.as_ref().map(|_| "set"))
             .finish()
     }
 }
@@ -780,8 +1002,8 @@ impl Builder {
     }
 
     /// The file that holds an updated list: PHP's `storage`, `storage/framework/disposable_domains.json`
-    /// by default. When the file exists, its list is loaded instead of the bundled list, unless
-    /// the bundled list is newer.
+    /// by default. When the file exists and the service accepts it, its list is loaded instead of
+    /// the bundled list, unless the bundled list is newer.
     #[must_use]
     pub fn storage(mut self, path: impl Into<PathBuf>) -> Self {
         self.storage = Some(path.into());
@@ -823,8 +1045,9 @@ impl Builder {
         self
     }
 
-    /// The greatest size of a fetched list, in bytes, and the longest time a fetch may take. The
-    /// size limit also applies to the storage file. PHP limits neither.
+    /// The greatest size of a list, in bytes, and the longest time a fetch may take. The size
+    /// limit applies to every fetched source, to the storage file, and to the list an update
+    /// stores. PHP limits neither.
     #[must_use]
     pub fn fetch_limits(mut self, max_bytes: usize, timeout: Duration) -> Self {
         self.max_bytes = max_bytes;
@@ -832,16 +1055,28 @@ impl Builder {
         self
     }
 
-    /// The smallest list an update accepts; a smaller one is refused and nothing is written.
-    /// PHP stores an empty list when no source is configured, after which every address passes.
+    /// The smallest list the service puts in effect. A smaller one is refused wherever it comes
+    /// from: an update, the storage file, the cache, or a list set in code while the service runs.
+    /// Nothing is written. PHP stores an empty list when no source is configured, after which
+    /// every address passes.
     #[must_use]
     pub fn min_domains(mut self, min: usize) -> Self {
         self.min_domains = min;
         self
     }
 
-    /// Builds the service. It loads the storage file when there is one, else the bundled list,
-    /// and takes the newer of the two. PHP's `new DisposableDomains` followed by `bootstrap()`.
+    /// Tells the service what time it is: `now` returns milliseconds since the Unix epoch. With a
+    /// clock, the service refuses a list from outside that is dated more than [`MAX_CLOCK_SKEW`]
+    /// ahead, as a server with a wrong clock writes it. Without one, dates are not checked.
+    #[must_use]
+    pub fn clock(mut self, now: impl Fn() -> i64 + Send + Sync + 'static) -> Self {
+        self.clock = Some(Arc::new(now));
+        self
+    }
+
+    /// Builds the service. It loads the storage file when there is one and the service accepts
+    /// it, else the bundled list, and takes the newer of the two. PHP's `new DisposableDomains`
+    /// followed by `bootstrap()`.
     ///
     /// A storage file that cannot be used is an error; when the crate carries the bundled list,
     /// the service is built with that list instead and the problem is logged. With neither a
@@ -856,62 +1091,71 @@ impl Builder {
         if self.mx_cache_capacity > 0 && self.mx_cache_ttl.is_zero() {
             return Err(BuildError::InvalidMxCacheTtl);
         }
-        let snapshot = self.initial_snapshot()?;
-        Ok(self.assemble(snapshot))
+        let limits = Limits {
+            min_domains: self.min_domains,
+            max_bytes: self.max_bytes,
+            clock: self.clock.clone(),
+        };
+        let state = self.initial_snapshot(&limits)?;
+        Ok(self.assemble(limits, state))
     }
 
-    fn initial_snapshot(&self) -> Result<Snapshot, BuildError> {
+    fn initial_snapshot(&self, limits: &Limits) -> Result<State, BuildError> {
         let path = self.storage.as_deref();
-        let state = path.map(storage::state).unwrap_or(FileState::Unknown);
-        let mut snapshot = Snapshot {
+        let file = path.map(storage::state).unwrap_or(FileState::Unknown);
+        let mut state = State {
             domains: Domains::default(),
             updated_at: None,
             source: ListSource::Empty,
-            file: state,
+            file,
         };
         if let Some(domains) = &self.domains {
-            snapshot.domains = domains.clone();
-            snapshot.source = ListSource::Custom;
-            return Ok(snapshot);
+            state.domains = domains.clone();
+            state.source = ListSource::Custom;
+            return Ok(state);
         }
-        let stored = match (path, state) {
-            (Some(path), FileState::Present(..)) => match storage::read_list(path, self.max_bytes) {
-                Ok(stored) => Some(stored),
-                Err(error) => {
-                    if !cfg!(feature = "bundled-domains") {
-                        return Err(error.into());
+        let stored = match (path, file) {
+            (Some(path), FileState::Present(..)) => {
+                match storage::read_list(path, limits.max_bytes, |domains, modified_at| {
+                    limits.check(domains, modified_at)
+                }) {
+                    Ok(stored) => Some((path, stored)),
+                    Err(error) => {
+                        if !cfg!(feature = "bundled-domains") {
+                            return Err(error.into());
+                        }
+                        tracing::warn!(path = %path.display(), %error, "the domain list in storage is unusable; using the bundled list");
+                        None
                     }
-                    tracing::warn!(path = %path.display(), %error, "the domain list in storage is unusable; using the bundled list");
-                    None
                 }
-            },
+            }
             _ => None,
         };
         let bundled = bundled_snapshot();
-        let (domains, updated_at, source) = match (stored, bundled) {
-            (Some(stored), Some(bundled)) if bundled.updated_at > stored.modified_at => {
-                (bundled.domains, bundled.updated_at, ListSource::Bundled)
+        match (stored, bundled) {
+            // The bundled list only wins when it is newer: a tie goes to the storage file, which
+            // PHP loads whenever it exists.
+            (Some((_, stored)), Some(bundled)) if bundled.updated_at > stored.modified_at => {
+                Ok(State { file, ..bundled })
             }
-            (Some(stored), _) => {
-                let source = path.map_or(ListSource::Custom, |path| ListSource::Storage(path.to_path_buf()));
-                (stored.domains, stored.modified_at, source)
+            (Some((path, stored)), _) => {
+                state.domains = stored.domains;
+                state.updated_at = stored.modified_at;
+                state.source = ListSource::Storage(path.to_path_buf());
+                Ok(state)
             }
-            (None, Some(bundled)) => (bundled.domains, bundled.updated_at, ListSource::Bundled),
-            (None, None) => return Ok(snapshot),
-        };
-        snapshot.domains = domains;
-        snapshot.updated_at = updated_at;
-        snapshot.source = source;
-        Ok(snapshot)
+            (None, Some(bundled)) => Ok(State { file, ..bundled }),
+            (None, None) => Ok(state),
+        }
     }
 
-    fn assemble(self, snapshot: Snapshot) -> DisposableDomains {
+    fn assemble(self, limits: Limits, state: State) -> DisposableDomains {
         let mx_resolver = match (self.mx_disabled, self.mx_resolver) {
             (true, _) => None,
             (false, Some(resolver)) => Some(resolver),
             (false, None) => default_mx_resolver(),
         };
-        if snapshot.domains.is_empty() {
+        if state.domains.is_empty() {
             tracing::warn!(
                 "no disposable domain list is loaded, so no address is disposable; run disposable:update or configure a storage file"
             );
@@ -924,14 +1168,13 @@ impl Builder {
                     include_subdomains: self.include_subdomains,
                 },
                 storage: self.storage,
-                max_bytes: self.max_bytes,
                 timeout: self.timeout,
-                min_domains: self.min_domains,
+                limits,
                 mx: mx_resolver.map(|resolver| Mx {
                     resolver,
                     cache: MxCache::new(self.mx_cache_ttl, self.mx_cache_capacity),
                 }),
-                state: RwLock::new(Arc::new(snapshot)),
+                state: RwLock::new(Arc::new(state)),
                 writers: Mutex::new(()),
             }),
         }
@@ -948,7 +1191,7 @@ fn default_mx_resolver() -> Option<Box<dyn MxResolver>> {
     None
 }
 
-fn bundled_snapshot() -> Option<Snapshot> {
+fn bundled_snapshot() -> Option<State> {
     #[cfg(feature = "bundled-domains")]
     {
         crate::bundled::snapshot()
@@ -959,8 +1202,8 @@ fn bundled_snapshot() -> Option<Snapshot> {
     }
 }
 
-fn empty_snapshot() -> Snapshot {
-    Snapshot {
+fn empty_state() -> State {
+    State {
         domains: Domains::default(),
         updated_at: None,
         source: ListSource::Empty,
@@ -969,6 +1212,7 @@ fn empty_snapshot() -> Snapshot {
 }
 
 /// Moves a fetch error onto the source it came from, so custom fetchers get the source right.
+/// `url` is the source as [`Source::redacted`] writes it.
 fn rebased(error: FetchError, url: &str) -> FetchError {
     match error {
         FetchError::Status { status, .. } => FetchError::Status {
@@ -980,6 +1224,7 @@ fn rebased(error: FetchError, url: &str) -> FetchError {
             limit,
         },
         FetchError::Timeout { .. } => FetchError::Timeout { url: url.to_owned() },
+        // The fetcher's own error: its message is the fetcher's to word.
         error => error,
     }
 }

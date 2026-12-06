@@ -42,9 +42,17 @@
 //! # Where the list comes from
 //!
 //! The service loads the newest of the storage file, the list published in the cache and the list
-//! bundled with the package. `disposable:update` fetches the sources, writes the storage file and
-//! publishes the list to the cache. A running application looks at the storage file and the cache
-//! again every [`DISPOSABLE_EMAIL_RELOAD_INTERVAL`](DisposableDomainsConfig) minutes.
+//! bundled with the package: the storage file or the bundled list when the application starts,
+//! then a newer list from the cache. `disposable:update` fetches the sources, writes the storage
+//! file and publishes the list to the cache. A running application looks at the storage file and
+//! the cache again every [`DISPOSABLE_EMAIL_RELOAD_INTERVAL`](DisposableDomainsConfig) minutes,
+//! and takes a list only when it is newer than the one in effect.
+//!
+//! Every list has its date in milliseconds since the Unix epoch. A list with fewer domain names
+//! than [`DISPOSABLE_EMAIL_MIN_DOMAINS`](DisposableDomainsConfig), or one dated more than a day
+//! ahead of the application's clock, is refused. A list set in code with
+//! [`DisposableDomainsServiceProvider::domains`] has no date, so the reload leaves it alone: only
+//! an update or [`reload`] changes it.
 #![forbid(unsafe_code)]
 #![deny(missing_docs)]
 
@@ -64,8 +72,8 @@ pub use laravel_rust_disposable_domains_core::FetchFuture;
 pub use laravel_rust_disposable_domains_core::bundled;
 pub use laravel_rust_disposable_domains_core::testing;
 pub use laravel_rust_disposable_domains_core::{
-    DEFAULT_SOURCE, Domains, FetchError, FetchRequest, Fetcher, ListSource, MxError, MxResolver, Source,
-    SourceError,
+    DEFAULT_SOURCE, Domains, FetchError, FetchRequest, Fetcher, ListError, ListSnapshot, ListSource,
+    MAX_CLOCK_SKEW, MxError, MxResolver, Source, SourceError,
 };
 pub use manage::{cache_key, domains, flush_cache, flush_storage, publish, reload};
 pub use provider::DisposableDomainsServiceProvider;

@@ -70,13 +70,13 @@
     },
     {
       "id": "command-update-empty-sources-no-legacy",
-      "ability": "disposable.command.update",
+      "ability": "disposable.command.update_no_sources",
       "op": "command_update",
       "sources": []
     },
     {
       "id": "command-update-non-array-sources-fails",
-      "ability": "disposable.command.update",
+      "ability": "disposable.command.update_non_array_sources",
       "op": "command_update",
       "sources": "not-an-array"
     },
@@ -96,7 +96,7 @@
     },
     {
       "id": "command-update-invalid-fetcher-fails",
-      "ability": "disposable.config.fetcher",
+      "ability": "disposable.command.update_invalid_fetcher",
       "op": "command_update",
       "initial_storage": ["keep.example"],
       "fetcher": "invalid",
@@ -104,23 +104,30 @@
     },
     {
       "id": "command-update-fetch-failure-preserves-storage",
-      "ability": "disposable.command.update_failure_preserves_storage",
+      "ability": "disposable.command.update_fetch_exception",
       "op": "command_update",
       "initial_storage": ["keep.example"],
       "sources": [null]
     },
     {
       "id": "command-update-second-source-fails-preserves-storage",
-      "ability": "disposable.command.update_failure_preserves_storage",
+      "ability": "disposable.command.update_fetch_exception",
       "op": "command_update",
       "initial_storage": ["keep.example"],
       "sources": ["sources/source_a.json", "sources/invalid.json"]
     },
     {
       "id": "command-update-unwritable-storage-fails",
-      "ability": "disposable.command.update_failure_preserves_storage",
+      "ability": "disposable.command.update_unwritable_storage",
       "op": "command_update",
       "unwritable_storage": true,
+      "sources": ["sources/source_a.json"]
+    },
+    {
+      "id": "command-update-storage-is-a-directory-fails",
+      "ability": "disposable.command.update_unwritable_storage",
+      "op": "command_update",
+      "storage_is_directory": true,
       "sources": ["sources/source_a.json"]
     }
   ]

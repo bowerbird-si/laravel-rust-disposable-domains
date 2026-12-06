@@ -224,7 +224,7 @@
         },
         {
             "id": "command-update-empty-sources-no-legacy",
-            "ability": "disposable.command.update",
+            "ability": "disposable.command.update_no_sources",
             "input": {
                 "op": "command_update",
                 "sources": []
@@ -247,7 +247,7 @@
         },
         {
             "id": "command-update-non-array-sources-fails",
-            "ability": "disposable.command.update",
+            "ability": "disposable.command.update_non_array_sources",
             "input": {
                 "op": "command_update",
                 "sources": "not-an-array"
@@ -332,7 +332,7 @@
         },
         {
             "id": "command-update-invalid-fetcher-fails",
-            "ability": "disposable.config.fetcher",
+            "ability": "disposable.command.update_invalid_fetcher",
             "input": {
                 "op": "command_update",
                 "initial_storage": [
@@ -364,7 +364,7 @@
         },
         {
             "id": "command-update-fetch-failure-preserves-storage",
-            "ability": "disposable.command.update_failure_preserves_storage",
+            "ability": "disposable.command.update_fetch_exception",
             "input": {
                 "op": "command_update",
                 "initial_storage": [
@@ -394,7 +394,7 @@
         },
         {
             "id": "command-update-second-source-fails-preserves-storage",
-            "ability": "disposable.command.update_failure_preserves_storage",
+            "ability": "disposable.command.update_fetch_exception",
             "input": {
                 "op": "command_update",
                 "initial_storage": [
@@ -425,7 +425,7 @@
         },
         {
             "id": "command-update-unwritable-storage-fails",
-            "ability": "disposable.command.update_failure_preserves_storage",
+            "ability": "disposable.command.update_unwritable_storage",
             "input": {
                 "op": "command_update",
                 "unwritable_storage": true,
@@ -442,6 +442,32 @@
                     "Fetching from source...",
                     "Saving response to storage...",
                     "Could not write to storage (<TMP>/missing-parent/disposable_domains.json)!"
+                ],
+                "storage_exists": false,
+                "storage_contents": null,
+                "active_domains_count": 109388,
+                "active_domains": "<BUNDLED>"
+            }
+        },
+        {
+            "id": "command-update-storage-is-a-directory-fails",
+            "ability": "disposable.command.update_unwritable_storage",
+            "input": {
+                "op": "command_update",
+                "storage_is_directory": true,
+                "sources": [
+                    "sources/source_a.json"
+                ]
+            },
+            "expected": {
+                "description": "Updates to the latest disposable email domains list",
+                "exit_code": 1,
+                "exception_class": null,
+                "exception_message": null,
+                "output_lines": [
+                    "Fetching from source...",
+                    "Saving response to storage...",
+                    "Could not write to storage (<TMP>/occupied/disposable_domains.json)!"
                 ],
                 "storage_exists": false,
                 "storage_contents": null,

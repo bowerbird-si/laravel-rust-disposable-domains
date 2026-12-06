@@ -1,6 +1,9 @@
+use std::borrow::Cow;
+
 use idna::domain_to_ascii;
 
-const MAX_INPUT: usize = 1024;
+/// The longest input that is looked at. Longer input is not a name, whatever IDNA would make of it.
+const MAX_INPUT: usize = 4096;
 const MAX_DOMAIN: usize = 253;
 const MAX_LABEL: usize = 63;
 
@@ -27,7 +30,11 @@ pub fn email_domain(email: &str) -> Option<&str> {
 ///
 /// Returns `None` for anything that is not a DNS name: an empty string, whitespace, a label longer
 /// than 63 octets or empty, a name longer than 253 octets, a second trailing dot, an IP literal
-/// in brackets, or a character IDNA rejects. A single label such as `localhost` is a name.
+/// in brackets, a character IDNA rejects, or input longer than 4 KiB. A single label such as
+/// `localhost` is a name.
+///
+/// IDNA drops some characters, so a long spelling can be the same name as a short one. Input over
+/// 4 KiB is not a name here, whatever it would map to; a validation rule must reject it, not pass it.
 ///
 /// ```
 /// use laravel_rust_disposable_domains_core::normalize_domain;
@@ -39,26 +46,47 @@ pub fn email_domain(email: &str) -> Option<&str> {
 /// assert_eq!(normalize_domain("[127.0.0.1]"), None);
 /// ```
 pub fn normalize_domain(input: &str) -> Option<String> {
+    normalize_borrowed(input).map(Cow::into_owned)
+}
+
+/// [`normalize_domain`] for the matching path: a name that is already normalised is borrowed.
+pub(crate) fn normalize_borrowed(input: &str) -> Option<Cow<'_, str>> {
     if input.is_empty() || input.len() > MAX_INPUT {
         return None;
     }
     if input.is_ascii() {
-        return dns_name(&input.to_ascii_lowercase()).map(str::to_owned);
+        // A name that is already lowercase, the common case, needs no copy.
+        return if input.bytes().any(|byte| byte.is_ascii_uppercase()) {
+            owned_name(input.to_ascii_lowercase())
+        } else {
+            dns_name(input).map(Cow::Borrowed)
+        };
     }
     if input.chars().any(char::is_whitespace) {
         return None;
     }
-    let ascii = domain_to_ascii(input).ok()?;
-    dns_name(&ascii.to_ascii_lowercase()).map(str::to_owned)
+    let mut ascii = domain_to_ascii(input).ok()?;
+    ascii.make_ascii_lowercase();
+    owned_name(ascii)
+}
+
+/// The DNS name in a lowercased string the caller owns: the whole string when nothing is stripped.
+fn owned_name(text: String) -> Option<Cow<'static, str>> {
+    let name = dns_name(&text)?;
+    if name.len() == text.len() {
+        Some(Cow::Owned(text))
+    } else {
+        Some(Cow::Owned(name.to_owned()))
+    }
 }
 
 /// Checks a lowercased ASCII name against DNS host syntax and returns it without its root dot.
 fn dns_name(name: &str) -> Option<&str> {
-    if name.bytes().any(|byte| !is_domain_byte(byte)) {
+    if name.bytes().any(|byte| !is_domain_byte(byte)) || name.len() > MAX_DOMAIN + 1 {
         return None;
     }
     let name = name.strip_suffix('.').unwrap_or(name);
-    if name.is_empty() || name.len() > MAX_DOMAIN {
+    if name.is_empty() {
         return None;
     }
     name.split('.').all(valid_label).then_some(name)
@@ -200,5 +228,21 @@ mod tests {
             ["b.c.example", "c.example", "example"]
         );
         assert_eq!(parents("example").collect::<Vec<_>>(), Vec::<&str>::new());
+    }
+
+    #[test]
+    fn a_normalised_name_is_borrowed_and_a_long_spelling_is_the_same_name() {
+        // IDNA drops soft hyphens, so 2,000 of them (4,000 bytes) before a listed name still are
+        // that name, and an email rule that accepts the address must find it on the list.
+        let long = format!("yopmail\u{ad}.com{}", "\u{ad}".repeat(2000));
+        assert!(normalize_borrowed("yopmail.com").is_some_and(|name| matches!(name, Cow::Borrowed(_))));
+        assert_eq!(normalize_domain(&long).as_deref(), Some("yopmail.com"));
+    }
+
+    #[test]
+    fn input_over_the_limit_is_not_a_name_whatever_it_maps_to() {
+        let too_long = format!("yopmail\u{ad}.com{}", "\u{ad}".repeat(3000));
+        assert!(normalize_domain(&too_long).is_none());
+        assert!(normalize_borrowed(&too_long).is_none());
     }
 }

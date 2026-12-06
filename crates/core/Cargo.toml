@@ -25,7 +25,7 @@ hickory = ["dep:hickory-resolver", "dep:tokio"]
 flate2 = { version = "1", default-features = false, features = ["rust_backend"], optional = true }
 hickory-resolver = { version = "0.26", default-features = false, features = ["tokio", "system-config"], optional = true }
 idna = "1"
-serde_json = "1"
+serde_json = { version = "1", features = ["raw_value"] }
 thiserror = "2"
 tokio = { version = "1", default-features = false, features = ["time"], optional = true }
 tracing = "0.1"

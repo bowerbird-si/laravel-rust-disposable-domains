@@ -177,7 +177,7 @@
         },
         {
             "id": "mx-same-host-as-email-domain-include-subdomains-false",
-            "ability": "disposable.domains.mx_inspection",
+            "ability": "disposable.domains.mx_same_host",
             "input": {
                 "op": "check_mx",
                 "email": "user@subdomain.mailinator.com",

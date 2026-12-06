@@ -1,9 +1,9 @@
 //! The validation rule. PHP: `Propaganistas\LaravelDisposableEmail\Validation\Indisposable`, the
 //! `indisposable` string rule and its `mx` parameter.
 
-use laravel::validation::{Field, Rule, RuleError, ValidationRule};
+use laravel::validation::{Field, Message, Rule, RuleError, ValidationRule};
 
-use crate::DisposableDomains;
+use laravel_rust_disposable_domains_core::{DisposableDomains, email_domain, normalize_domain};
 
 /// Rejects an email address on a disposable email service. PHP's `Indisposable` rule object, the
 /// `indisposable` string rule, and `indisposable:mx` for [`Indisposable::with_mx`].
@@ -24,7 +24,9 @@ use crate::DisposableDomains;
 ///
 /// As in PHP, the value must first pass the `email` rule: a value that is not an email address
 /// fails with that rule's message and the list is not checked, so the rule needs no `email` of its
-/// own next to it.
+/// own next to it. The rule never passes an address it cannot judge: when the `email` rule
+/// accepts an address whose domain the service cannot read as a DNS name, the address fails with
+/// the `email` rule's message. PHP passes such an address.
 ///
 /// A disposable address fails with [`Indisposable::MESSAGE`], the text PHP's `UPGRADING.md` tells
 /// applications to add to `validation.php`; [`Indisposable::message`] replaces it. PHP relies on
@@ -101,6 +103,9 @@ impl ValidationRule for Indisposable {
         let Some(value) = field.value.and_then(|value| value.as_str()) else {
             return Ok(());
         };
+        if !email_domain(value).is_some_and(|domain| normalize_domain(domain).is_some()) {
+            return Err(field.reject(Message::rule("email")));
+        }
         let domains = laravel::resolve::<DisposableDomains>().await?;
         let disposable = if self.inspect_mx_records {
             domains.is_disposable_with_mx(value).await?

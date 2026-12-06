@@ -122,7 +122,7 @@
         "vlucas/phpdotenv": "v5.8.1",
         "voku/portable-ascii": "2.1.1"
     },
-    "count": 105,
+    "count": 106,
     "groups": [
         {
             "group": "config",
@@ -133,20 +133,20 @@
         {
             "group": "fetcher_command",
             "file": "fetcher_command.json",
-            "count": 19,
-            "sha256": "b6ea9e6d6a99092ad3bb2fe72b792a7463e1c8b2b6137b9437bd2b9f3f6843c8"
+            "count": 20,
+            "sha256": "280a5ebdc9be1da4a98b909064ddd20fa1b70c8320aac9e4b3918527d936ecf9"
         },
         {
             "group": "matching",
             "file": "matching.json",
             "count": 30,
-            "sha256": "4c8fcf2c033d6aecaac85e1aa227dfff458ed0a10fb3edf3de2ad6b44b0be2b2"
+            "sha256": "0ce88324cb363e7c9a8fb2a5dbcee26b0f71b98173dbe586daa86b3e91c88df2"
         },
         {
             "group": "mx",
             "file": "mx.json",
             "count": 11,
-            "sha256": "1898f65bab6603ec2b81da4d3d819d869bbab182b623e915ccde21624a3e01b5"
+            "sha256": "e7bda7302330d18a3a041cac4d7f3b24beae7665a0c09a959c2704ba80ca1016"
         },
         {
             "group": "storage_cache",
@@ -158,7 +158,7 @@
             "group": "validation",
             "file": "validation.json",
             "count": 22,
-            "sha256": "a2ad699f4e5bb5e331bf16b67bccdcb1c6c9e48616368d5f595fdfec8ac151a9"
+            "sha256": "c180044c82867c14a1ddd7912c2f5011906f8ff6516edff0036c8a451a00a0e5"
         }
     ]
 }

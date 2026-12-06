@@ -49,7 +49,7 @@ pub async fn update(
     };
 
     console.line("Saving response to storage...");
-    let updated_at = laravel::now().timestamp().as_second();
+    let updated_at = crate::manage::now();
     let published = published(fetched.domains(), updated_at);
     let service = (*domains).clone();
     let report = match tokio::task::spawn_blocking(move || service.commit_update(&fetched, updated_at)).await

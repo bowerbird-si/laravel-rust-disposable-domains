@@ -53,8 +53,14 @@
 //!   listed mail exchanger would match it.
 //! - Lookups are hash lookups, not a scan of the list.
 //! - MX inspection only asks DNS when the address itself is not on the list, skips the null MX
-//!   (`.`), and memoizes targets in a bounded cache with a time to live.
+//!   (`.`), and memoizes targets in a bounded cache with a time to live. A failed lookup is not
+//!   remembered.
 //! - The storage file is written atomically, and an update that fails leaves it untouched.
+//! - Every list has a date, in milliseconds since the Unix epoch, and the service keeps the newest:
+//!   while it runs, it takes a list from the storage file or from the cache only when that is
+//!   newer than the list in effect. A list that is too small
+//!   ([`Builder::min_domains`](Builder::min_domains)), or that is dated further ahead of the
+//!   clock than a day, is refused.
 
 #![forbid(unsafe_code)]
 #![deny(missing_docs)]
@@ -77,13 +83,14 @@ pub use domain::{email_domain, normalize_domain};
 pub use fetch::{FetchError, FetchFuture, FetchRequest, Fetcher};
 #[cfg(feature = "hickory")]
 pub use hickory::{DEFAULT_LOOKUP_TIMEOUT, HickoryMxResolver};
-pub use list::{Domains, ParseError};
+pub use list::{Domains, MAX_ENTRIES, ParseError};
 pub use mx::{MxError, MxFuture, MxLookupError, MxResolver};
 pub use service::{
     BuildError, Builder, DEFAULT_FETCH_TIMEOUT, DEFAULT_MAX_BYTES, DEFAULT_MX_CACHE_CAPACITY,
-    DEFAULT_MX_CACHE_TTL, DEFAULT_SOURCE, DisposableDomains, Fetched, ListSource, UpdateError, UpdateReport,
+    DEFAULT_MX_CACHE_TTL, DEFAULT_SOURCE, DisposableDomains, Fetched, ListError, ListSnapshot, ListSource,
+    MAX_CLOCK_SKEW, UpdateError, UpdateReport,
 };
-pub use source::{Source, SourceError};
+pub use source::{Source, SourceError, redacted_url};
 pub use storage::StorageError;
 
 /// The version of this crate.

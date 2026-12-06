@@ -5,19 +5,21 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::{Duration, SystemTime};
 
 use laravel_rust_disposable_domains_core::testing::StaticFetcher;
 use laravel_rust_disposable_domains_core::{
     BuildError, DEFAULT_MX_CACHE_TTL, DEFAULT_SOURCE, DisposableDomains, Domains, FetchError, FetchFuture,
-    FetchRequest, Fetcher, ListSource, MxError, MxFuture, MxLookupError, MxResolver, Source, StorageError,
-    UpdateError, bundled,
+    FetchRequest, Fetcher, ListError, ListSnapshot, ListSource, MAX_CLOCK_SKEW, MxError, MxFuture,
+    MxLookupError, MxResolver, Source, StorageError, UpdateError, bundled,
 };
 
 const LIST: [&str; 3] = ["yopmail.com", "mailinator.com", "mail.mailinator.com"];
-/// Later than the bundled list, so a list dated with it is newer.
-const NEWER: i64 = 1_800_000_000;
+/// Later than the bundled list, so a list dated with it is newer. In milliseconds.
+const NEWER: i64 = 1_800_000_000_000;
+/// What the clock says in the tests that give the service one. In milliseconds.
+const NOW: i64 = NEWER;
 
 fn service(list: &[&str]) -> DisposableDomains {
     DisposableDomains::builder()
@@ -147,12 +149,12 @@ fn the_whitelist_wins_over_the_blacklist() {
     assert!(!both.is_disposable("example@throwaway.example"));
 }
 
-/// Counts lookups, answers what it was told, and can fail on demand.
+/// Counts lookups, answers what it was told, and can be told to fail.
 #[derive(Clone, Default)]
 struct CountingResolver {
     calls: Arc<AtomicUsize>,
+    fail: Arc<AtomicBool>,
     targets: Vec<&'static str>,
-    fail: bool,
 }
 
 impl CountingResolver {
@@ -161,19 +163,11 @@ impl CountingResolver {
         (
             Self {
                 calls: Arc::clone(&calls),
+                fail: Arc::new(AtomicBool::new(false)),
                 targets: targets.to_vec(),
-                fail: false,
             },
             calls,
         )
-    }
-
-    fn failing() -> Self {
-        Self {
-            calls: Arc::new(AtomicUsize::new(0)),
-            targets: Vec::new(),
-            fail: true,
-        }
     }
 
     fn build(self, list: &[&str]) -> DisposableDomains {
@@ -188,9 +182,9 @@ impl CountingResolver {
 impl MxResolver for CountingResolver {
     fn mx_hosts(&self, _domain: String) -> MxFuture {
         self.calls.fetch_add(1, Ordering::SeqCst);
-        let (targets, fail) = (self.targets.clone(), self.fail);
+        let (targets, fail) = (self.targets.clone(), Arc::clone(&self.fail));
         Box::pin(async move {
-            if fail {
+            if fail.load(Ordering::SeqCst) {
                 return Err(MxLookupError::new(std::io::Error::other("DNS is down")));
             }
             Ok(targets.iter().map(|target| (*target).to_owned()).collect())
@@ -280,25 +274,36 @@ async fn the_mail_exchanger_of_a_subdomain_counts_even_when_it_is_the_subdomain_
 
 #[tokio::test]
 async fn a_failed_lookup_adds_no_exchanger_and_is_not_remembered() {
-    let (resolver, calls) = CountingResolver::new(&["mx.yopmail.com"]);
+    let calls = Arc::new(AtomicUsize::new(0));
+    let dns_is_down = Arc::new(AtomicBool::new(true));
     let disposable = DisposableDomains::builder()
         .domains(Domains::new(LIST))
-        .mx_resolver(resolver)
+        .mx_resolver(CountingResolver {
+            calls: Arc::clone(&calls),
+            fail: Arc::clone(&dns_is_down),
+            targets: vec!["mx.yopmail.com"],
+        })
         .build()
         .unwrap();
-    let failing = DisposableDomains::builder()
-        .domains(Domains::new(LIST))
-        .mx_resolver(CountingResolver::failing())
-        .build()
-        .unwrap();
-    assert!(!failing.is_disposable_with_mx("user@front.example").await.unwrap());
+    // The lookup fails: no exchanger is added, so the address passes for now.
+    assert!(
+        !disposable
+            .is_disposable_with_mx("user@front.example")
+            .await
+            .unwrap()
+    );
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+
+    // PHP keeps the empty answer for the rest of the object's life. Here the next check asks
+    // DNS again, and finds the exchanger.
+    dns_is_down.store(false, Ordering::SeqCst);
     assert!(
         disposable
             .is_disposable_with_mx("user@front.example")
             .await
             .unwrap()
     );
-    assert_eq!(calls.load(Ordering::SeqCst), 1);
+    assert_eq!(calls.load(Ordering::SeqCst), 2);
 }
 
 #[tokio::test]
@@ -326,7 +331,13 @@ async fn targets_are_remembered_per_domain_not_per_verdict() {
     assert_eq!(calls.load(Ordering::SeqCst), 1);
 
     // A new list changes the verdict without a new lookup.
-    disposable.replace(Domains::new(["gmail.com"]), None, ListSource::Custom);
+    disposable
+        .replace(ListSnapshot::new(
+            Domains::new(["gmail.com"]),
+            None,
+            ListSource::Custom,
+        ))
+        .unwrap();
     assert!(!disposable.is_disposable_with_mx("c@front.example").await.unwrap());
     assert_eq!(calls.load(Ordering::SeqCst), 1);
 
@@ -486,21 +497,32 @@ fn saves_flushes_reloads_and_refreshes() {
     let storage = scratch.storage();
     let disposable = builder_at(&storage).build().unwrap();
 
-    assert!(
-        disposable
-            .save(&Domains::new(["b.example", "a.example"]), NEWER + 10)
-            .unwrap()
-    );
+    disposable
+        .save(ListSnapshot::new(
+            Domains::new(["b.example", "a.example"]),
+            Some(NEWER + 10),
+            ListSource::Custom,
+        ))
+        .unwrap();
     assert_eq!(
         std::fs::read_to_string(&storage).unwrap(),
         r#"["a.example","b.example"]"#
     );
     assert_eq!(disposable.list_source(), ListSource::Storage(storage.clone()));
     assert!(disposable.is_disposable("example@A.Example"));
+    assert_eq!(disposable.updated_at(), Some(NEWER + 10));
 
-    // A list older than the one in effect is stored but does not take over.
-    assert!(!disposable.save(&Domains::new(["old.example"]), NEWER).unwrap());
-    assert!(disposable.is_disposable("example@a.example"));
+    // `save` is explicit: a list older than the one in effect is stored and takes over too.
+    disposable
+        .save(ListSnapshot::new(
+            Domains::new(["old.example"]),
+            Some(NEWER),
+            ListSource::Custom,
+        ))
+        .unwrap();
+    assert!(disposable.is_disposable("example@old.example"));
+    assert!(!disposable.is_disposable("example@a.example"));
+    assert_eq!(disposable.updated_at(), Some(NEWER));
     assert_eq!(std::fs::read_to_string(&storage).unwrap(), r#"["old.example"]"#);
 
     // The service does not notice a file that did not change.
@@ -528,7 +550,11 @@ fn saves_flushes_reloads_and_refreshes() {
         Err(StorageError::NotConfigured)
     ));
     assert!(matches!(
-        unconfigured.save(&Domains::new(["a.example"]), 1),
+        unconfigured.save(ListSnapshot::new(
+            Domains::new(["a.example"]),
+            Some(1),
+            ListSource::Custom
+        )),
         Err(StorageError::NotConfigured)
     ));
 }
@@ -547,6 +573,279 @@ fn reload_loads_the_storage_file_whatever_the_dates() {
     std::fs::write(&storage, "not json").unwrap();
     assert!(matches!(disposable.reload(), Err(StorageError::Invalid { .. })));
     assert!(disposable.is_disposable("example@explicit.example"));
+}
+
+/// A dated list, as the Laravel adapter gets it from the cache.
+fn list(domains: &[&str], updated_at: i64) -> ListSnapshot {
+    ListSnapshot::new(
+        Domains::new(domains.iter().copied()),
+        Some(updated_at),
+        ListSource::Cache,
+    )
+}
+
+#[test]
+fn adopt_takes_only_a_list_that_is_newer() {
+    let disposable = service(&LIST);
+    let start = ListSnapshot::new(Domains::new(LIST), None, ListSource::Custom);
+    assert_eq!(disposable.snapshot(), start);
+
+    // A list without a date never replaces a loaded list.
+    let undated = ListSnapshot::new(Domains::new(["undated.example"]), None, ListSource::Cache);
+    assert!(!disposable.adopt(undated).unwrap());
+    assert_eq!(disposable.snapshot(), start);
+    // A date is newer than no date.
+    assert!(disposable.adopt(list(&["first.example"], NEWER)).unwrap());
+    assert_eq!(disposable.snapshot(), list(&["first.example"], NEWER));
+    // An older list, and one with the same date, leave the list in effect alone.
+    assert!(!disposable.adopt(list(&["older.example"], NEWER - 1)).unwrap());
+    assert!(!disposable.adopt(list(&["same.example"], NEWER)).unwrap());
+    assert!(disposable.is_disposable("example@first.example"));
+    // A newer list takes over.
+    assert!(disposable.adopt(list(&["second.example"], NEWER + 1)).unwrap());
+    assert!(!disposable.is_disposable("example@first.example"));
+    assert!(disposable.is_disposable("example@second.example"));
+}
+
+#[test]
+fn the_minimum_size_holds_for_every_list_but_the_one_the_builder_starts_with() {
+    let scratch = Scratch::new("minimum-size");
+    let storage = scratch.storage();
+    let disposable = DisposableDomains::builder()
+        .without_mx()
+        .storage(&storage)
+        .min_domains(2)
+        .domains(Domains::new(["only.example"]))
+        .build()
+        .unwrap();
+    let too_small = list(&["only.example"], NEWER);
+    assert_eq!(
+        disposable.adopt(too_small.clone()),
+        Err(ListError::TooFew { count: 1, min: 2 })
+    );
+    let empty = ListSnapshot::new(Domains::default(), Some(NEWER), ListSource::Cache);
+    assert_eq!(
+        disposable.replace(empty.clone()),
+        Err(ListError::TooFew { count: 0, min: 2 })
+    );
+    assert!(matches!(
+        disposable.save(empty),
+        Err(StorageError::TooFew {
+            path,
+            count: 0,
+            min: 2
+        }) if path == storage
+    ));
+    assert!(!storage.exists());
+    assert_eq!(disposable.snapshot().domains(), &Domains::new(["only.example"]));
+
+    // The default minimum is one domain, so an empty list is refused there too.
+    let refused = ListSnapshot::new(Domains::default(), None, ListSource::Custom);
+    assert_eq!(
+        service(&LIST).replace(refused),
+        Err(ListError::TooFew { count: 0, min: 1 })
+    );
+
+    // A storage file with too few domains is not loaded, from the start, by the tick, or by
+    // `reload`.
+    write_list(&storage, &["only.example"], None);
+    let fallen_back = builder_at(&storage).min_domains(2).build().unwrap();
+    assert_eq!(fallen_back.list_source(), ListSource::Bundled);
+    assert!(matches!(
+        fallen_back.reload(),
+        Err(StorageError::TooFew { count: 1, min: 2, .. })
+    ));
+    assert_eq!(fallen_back.list_source(), ListSource::Bundled);
+    // The file changes, and still holds too few domains: the tick refuses it too.
+    write_list(&storage, &["only.example"], Some(past()));
+    assert!(matches!(
+        fallen_back.refresh(),
+        Err(StorageError::TooFew { count: 1, min: 2, .. })
+    ));
+    assert_eq!(fallen_back.list_source(), ListSource::Bundled);
+}
+
+#[test]
+fn a_list_dated_far_ahead_of_the_clock_is_refused_unless_it_is_loaded_explicitly() {
+    let scratch = Scratch::new("clock");
+    let storage = scratch.storage();
+    let edge = NOW + MAX_CLOCK_SKEW;
+    write_list(
+        &storage,
+        &["edge.example"],
+        Some(SystemTime::UNIX_EPOCH + Duration::from_millis(edge as u64)),
+    );
+    // Exactly a day ahead is still possible.
+    let disposable = builder_at(&storage).clock(|| NOW).build().unwrap();
+    assert_eq!(disposable.list_source(), ListSource::Storage(storage.clone()));
+
+    // Further ahead, the clock of the server that wrote the list is wrong: the list is not used.
+    let ahead = edge + 1;
+    let further = SystemTime::UNIX_EPOCH + Duration::from_millis((ahead + 1000) as u64);
+    write_list(&storage, &["changed.example"], Some(further));
+    assert!(matches!(
+        disposable.refresh(),
+        Err(StorageError::DatedAhead { updated_at, .. }) if updated_at == ahead + 1000
+    ));
+    assert_eq!(disposable.list_source(), ListSource::Storage(storage.clone()));
+    assert!(!disposable.is_disposable("example@changed.example"));
+    assert_eq!(
+        disposable.adopt(list(&["ahead.example"], ahead)),
+        Err(ListError::DatedAhead { updated_at: ahead })
+    );
+    let ahead_of_a_wrong_clock = builder_at(&storage).clock(|| NOW).build().unwrap();
+    assert_eq!(ahead_of_a_wrong_clock.list_source(), ListSource::Bundled);
+
+    // `reload`, `save` and `replace` are explicit: they take the list whatever its date.
+    assert_eq!(disposable.reload().unwrap(), ListSource::Storage(storage.clone()));
+    assert!(disposable.is_disposable("example@changed.example"));
+    disposable.save(list(&["saved.example"], ahead)).unwrap();
+    disposable.replace(list(&["replaced.example"], ahead)).unwrap();
+
+    // Without a clock, no date is checked.
+    assert_eq!(
+        builder_at(&storage).build().unwrap().list_source(),
+        ListSource::Storage(storage.clone())
+    );
+}
+
+#[test]
+fn the_tick_leaves_a_list_set_in_code_without_a_date_alone() {
+    let scratch = Scratch::new("set-in-code");
+    let storage = scratch.storage();
+    let disposable = DisposableDomains::builder()
+        .without_mx()
+        .storage(&storage)
+        .domains(Domains::new(LIST))
+        .build()
+        .unwrap();
+    write_list(&storage, &["stored.example"], Some(future()));
+    assert!(!disposable.refresh().unwrap());
+    assert!(disposable.is_disposable("example@yopmail.com"));
+    assert!(!disposable.is_disposable("example@stored.example"));
+
+    // With a date, the list can be replaced by a newer one.
+    disposable.replace(list(&LIST, NEWER)).unwrap();
+    assert!(disposable.refresh().unwrap());
+    assert!(disposable.is_disposable("example@stored.example"));
+}
+
+#[tokio::test]
+async fn an_update_whose_list_does_not_fit_the_size_limit_is_refused() {
+    let scratch = Scratch::new("too-large");
+    let storage = scratch.storage();
+    // Each source fits the limit; the merged list, stored as JSON, does not.
+    std::fs::write(scratch.file("a.json"), r#"["aaaa.example"]"#).unwrap();
+    std::fs::write(scratch.file("b.json"), r#"["bbbb.example"]"#).unwrap();
+    let disposable = DisposableDomains::builder()
+        .without_mx()
+        .storage(&storage)
+        .fetch_limits(28, Duration::from_secs(1))
+        .build()
+        .unwrap();
+    let files = sources(&[
+        &scratch.file("a.json").display().to_string(),
+        &scratch.file("b.json").display().to_string(),
+    ]);
+
+    let error = disposable
+        .update(&StaticFetcher::new("[]"), &files, NEWER)
+        .await
+        .unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        "the sources hold a list larger than the 28-byte limit"
+    );
+    assert!(matches!(error, UpdateError::TooLarge { limit: 28 }));
+    assert!(!storage.exists());
+    assert_eq!(disposable.list_source(), ListSource::Bundled);
+}
+
+#[tokio::test]
+async fn a_fetcher_that_ignores_the_size_limit_is_stopped() {
+    struct Unlimited;
+    impl Fetcher for Unlimited {
+        fn fetch(&self, _request: FetchRequest<'_>) -> FetchFuture<'_> {
+            Box::pin(async { Ok(br#"["one.example","two.example"]"#.to_vec()) })
+        }
+    }
+    let disposable = DisposableDomains::builder()
+        .without_mx()
+        .fetch_limits(20, Duration::from_secs(1))
+        .build()
+        .unwrap();
+    let url = Source::parse("https://example.com/list.json").unwrap();
+
+    let error = disposable
+        .fetch_sources(&Unlimited, std::slice::from_ref(&url))
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(
+            &error,
+            UpdateError::Fetch(FetchError::TooLarge { url, limit: 20 }) if url == "https://example.com/list.json"
+        ),
+        "{error}"
+    );
+}
+
+#[tokio::test]
+async fn a_file_source_must_be_a_regular_file() {
+    let scratch = Scratch::new("directory-source");
+    let directory = Source::parse(&scratch.0.display().to_string()).unwrap();
+    let disposable = service(&LIST);
+
+    let error = disposable
+        .fetch_sources(&StaticFetcher::new("[]"), &[directory])
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(
+            &error,
+            UpdateError::Read { path, source }
+                if *path == scratch.0 && source.kind() == std::io::ErrorKind::InvalidInput
+        ),
+        "{error}"
+    );
+}
+
+#[tokio::test]
+async fn errors_name_a_source_without_its_query() {
+    struct Refusing;
+    impl Fetcher for Refusing {
+        fn fetch(&self, _request: FetchRequest<'_>) -> FetchFuture<'_> {
+            Box::pin(async {
+                Err(FetchError::Status {
+                    url: "https://elsewhere.example/".to_owned(),
+                    status: 404,
+                })
+            })
+        }
+    }
+    let disposable = service(&LIST);
+    let url = Source::parse("https://example.com/list.json?token=secret-token").unwrap();
+
+    let error = disposable
+        .update(&Refusing, std::slice::from_ref(&url), NEWER)
+        .await
+        .unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        "the server answered 404 for `https://example.com/list.json`"
+    );
+    assert!(!format!("{error:?}").contains("secret-token"), "{error:?}");
+}
+
+#[test]
+fn a_long_spelling_of_a_listed_domain_is_disposable_up_to_the_input_limit() {
+    let disposable = service(&LIST);
+    // IDNA drops soft hyphens: 2,000 of them (4,000 bytes) do not change the domain.
+    let within = format!("user@yopmail\u{ad}.com{}", "\u{ad}".repeat(2000));
+    assert!(disposable.is_disposable(&within));
+    // Over 4 KiB the domain is not a name: it is not disposable here, and the Laravel rule
+    // rejects the address.
+    let beyond = format!("user@yopmail\u{ad}.com{}", "\u{ad}".repeat(3000));
+    assert!(!disposable.is_disposable(&beyond));
 }
 
 fn sources(names: &[&str]) -> Vec<Source> {
@@ -749,7 +1048,13 @@ fn the_builder_rejects_impossible_settings_and_clones_share_the_service() {
     let storage = scratch.storage();
     let original = builder_at(&storage).build().unwrap();
     let clone = original.clone();
-    original.replace(Domains::new(["shared.example"]), None, ListSource::Custom);
+    original
+        .replace(ListSnapshot::new(
+            Domains::new(["shared.example"]),
+            None,
+            ListSource::Custom,
+        ))
+        .unwrap();
     assert!(clone.is_disposable("example@shared.example"));
     assert_eq!(clone.len(), 1);
     assert!(format!("{original:?}").contains("Custom"));

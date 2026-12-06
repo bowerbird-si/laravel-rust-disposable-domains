@@ -52,8 +52,12 @@ pub type FetchFuture<'a> = Pin<Box<dyn Future<Output = Result<Vec<u8>, FetchErro
 ///
 /// The fetcher only moves bytes: [`DisposableDomains`](crate::DisposableDomains) checks that the
 /// body is a JSON array of domain names. It must return the body within
-/// [`FetchRequest::timeout`], with at most [`FetchRequest::max_bytes`] bytes, and fail on a status
-/// outside `200..299`. File sources never reach the fetcher; the service reads them itself.
+/// [`FetchRequest::timeout`], with at most [`FetchRequest::max_bytes`] bytes (the service refuses
+/// a longer body anyway), and fail on a status outside `200..299`. File sources never reach the
+/// fetcher; the service reads them itself.
+///
+/// Its errors are logged and shown to operators: leave credentials and tokens out of them.
+/// [`redacted_url`](crate::redacted_url) removes both from a URL.
 ///
 /// ```
 /// use laravel_rust_disposable_domains_core::{FetchFuture, FetchRequest, Fetcher};

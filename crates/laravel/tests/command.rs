@@ -164,3 +164,58 @@ async fn an_unknown_cache_store_stops_the_application() {
     assert!(error.contains("DISPOSABLE_EMAIL_CACHE_STORE"), "{error}");
     assert!(!scratch.storage().exists());
 }
+
+#[laravel::test]
+async fn with_the_cache_off_the_command_needs_no_cache_store_and_publishes_nothing() {
+    let scratch = Scratch::new();
+    let source = scratch.file("list.json", r#"["fetched.example"]"#);
+    let app = common::configure(&scratch, DisposableDomainsServiceProvider::new())
+        .with_envs([
+            ("DISPOSABLE_EMAIL_SOURCES", source),
+            ("DISPOSABLE_EMAIL_CACHE", "false".to_owned()),
+            ("DISPOSABLE_EMAIL_CACHE_STORE", "nowhere".to_owned()),
+        ])
+        .create();
+    app.scope(|| async {
+        app.command("disposable:update")
+            .await
+            .assert_successful()
+            .assert_error_output_contains("Disposable domains list updated successfully.");
+        assert_eq!(
+            laravel::cache::get::<String>("disposable_email:domains")
+                .await
+                .unwrap(),
+            None
+        );
+    })
+    .await;
+    assert_eq!(
+        fs::read_to_string(scratch.storage()).unwrap(),
+        r#"["fetched.example"]"#
+    );
+}
+
+#[laravel::test]
+async fn an_error_never_shows_the_query_of_a_source() {
+    let scratch = Scratch::new();
+    let app = application(
+        &scratch,
+        "https://lists.example.com/domains.json?token=secret-token",
+    );
+
+    app.scope(|| async {
+        let _http = laravel::http::client::fake().with("lists.example.com/*", 404);
+        let ran = app.command("disposable:update").await;
+        ran.assert_exit_code(1);
+        let (output, errors) = (ran.output(), ran.error_output());
+        assert!(
+            errors.contains("https://lists.example.com/domains.json"),
+            "{errors}"
+        );
+        assert!(
+            !format!("{output}{errors}").contains("secret-token"),
+            "{output}{errors}"
+        );
+    })
+    .await;
+}

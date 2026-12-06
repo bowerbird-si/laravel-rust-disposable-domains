@@ -149,3 +149,33 @@ async fn mx_inspection_rejects_a_front_domain_through_its_mail_exchanger() {
         .await
         .assert_ok();
 }
+
+#[laravel::test]
+async fn an_address_whose_domain_the_service_cannot_read_is_rejected_not_passed() {
+    let scratch = common::Scratch::new();
+    let app = routes(&scratch, DisposableDomainsServiceProvider::new());
+
+    // The `email` rule accepts both spellings: IDNA drops soft hyphens. The first is the listed
+    // domain, and is rejected as disposable.
+    let within = format!("someone@yopmail\u{ad}.com{}", "\u{ad}".repeat(2000));
+    app.post("/signup")
+        .json(json!({ "email": within }))
+        .await
+        .assert_invalid_messages(&[("email", "Disposable email addresses are not allowed.")]);
+    // The second is too long for the service to read as a name. The rule never passes an address
+    // it cannot judge: it fails with the `email` rule's message.
+    let beyond = format!("someone@yopmail\u{ad}.com{}", "\u{ad}".repeat(3000));
+    app.post("/signup")
+        .json(json!({ "email": beyond }))
+        .await
+        .assert_invalid_messages(&[("email", "must be a valid email address")]);
+    app.post("/work")
+        .json(json!({ "email": "someone@gmail.com", "work_email": beyond }))
+        .await
+        .assert_invalid_messages(&[("work_email", "must be a valid email address")]);
+    // A label that starts with a hyphen is not a DNS name either.
+    app.post("/signup")
+        .json(json!({ "email": "someone@-mail.yopmail.com" }))
+        .await
+        .assert_invalid_messages(&[("email", "must be a valid email address")]);
+}

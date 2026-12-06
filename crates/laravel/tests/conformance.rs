@@ -25,8 +25,6 @@ use serde_json::{Value, json};
 
 const KEY: &str = "disposable_email:domains";
 const DAY: Duration = Duration::from_secs(24 * 60 * 60);
-/// Later than any date in the cases, for a list that must count as the newest.
-const LATER: i64 = 4_000_000_000;
 /// The command's description, PHP's `$description`.
 const DESCRIPTION: &str = "Updates to the latest disposable email domains list";
 /// What PHP shows for a disposable address without a translation.
@@ -122,8 +120,15 @@ fn set_of(domains: &Inject<DisposableDomains>) -> BTreeSet<String> {
     domains.domains().iter().map(str::to_owned).collect()
 }
 
+/// The time now, in milliseconds since the Unix epoch.
 fn now() -> i64 {
-    laravel::now().timestamp().as_second()
+    laravel::now().timestamp().as_millisecond()
+}
+
+/// A date an hour ahead of the clock: later than any date in the cases, and one the service
+/// trusts.
+fn later() -> i64 {
+    now() + 3_600_000
 }
 
 /// Puts a raw value under `key` of the cache store, as PHP's cache would hold it.
@@ -410,12 +415,16 @@ async fn validate(app: &laravel::Application, input: &Value) -> (bool, String) {
         || input["rule"]
             .as_str()
             .is_some_and(|rule| rule.to_ascii_lowercase().ends_with(":mx"));
-    let rule: Rule = if with_mx {
+    let rule = if with_mx {
         Indisposable::with_mx()
     } else {
         Indisposable::new()
-    }
-    .into();
+    };
+    validate_with(app, input, rule.into()).await
+}
+
+/// [`validate`] with a rule of the caller's.
+async fn validate_with(app: &laravel::Application, input: &Value, rule: Rule) -> (bool, String) {
     let value = input["value"].clone();
     let omit = input["omit_field"].as_bool().unwrap_or(false);
     app.scope(move || async move {
@@ -491,6 +500,30 @@ async fn run_validation(id: &str, input: &Value, expected: &Value) -> Result<(),
             }
             if passes || first_error != Indisposable::MESSAGE {
                 differs!(fails, "port passes {passes} with `{first_error}`");
+            }
+        }
+        "validation-rule-object-disposable-translated-message" => {
+            // PHP shows the text its `validation.php` holds; the port shows the message given to
+            // `Indisposable::message`. The case's text differs from the port's built-in message,
+            // so the case tells a replaced message from the built-in one.
+            let translation = input["translation"].as_str().unwrap_or_default();
+            if translation.is_empty() || translation == Indisposable::MESSAGE {
+                differs!(
+                    fails,
+                    "{id}: the translation must differ from the built-in message"
+                );
+            }
+            let rule = Indisposable::new().message(translation.to_owned().leak());
+            let (passes, first_error) = validate_with(&app, input, rule.into()).await;
+            if expected["passes"].as_bool() != Some(passes) {
+                differs!(fails, "passes: PHP {}, port {passes}", expected["passes"]);
+            }
+            if !passes && expected["first_error"] != json!(first_error) {
+                differs!(
+                    fails,
+                    "first error: PHP {}, port `{first_error}`",
+                    expected["first_error"]
+                );
             }
         }
         "validation-null-with-nullable" => {
@@ -611,7 +644,7 @@ async fn run_storage(id: &str, input: &Value, expected: &Value) -> Result<(), St
                 }
                 "storage-save-writes-file-and-evicts-cache" => {
                     // PHP's cache held a list before the save; so does the port's.
-                    cache_list(store, now() - 60, json!(input["initial_cache"])).await;
+                    cache_list(store, now() - 60_000, json!(input["initial_cache"])).await;
                     let domains = app.resolve::<DisposableDomains>().await;
                     same(
                         &mut fails,
@@ -620,12 +653,14 @@ async fn run_storage(id: &str, input: &Value, expected: &Value) -> Result<(), St
                         &expected["before_save_domains"],
                         &set_of(&domains),
                     );
-                    if !domains
-                        .save(&Domains::new(strings(&input["save_domains"])), now())
-                        .unwrap()
-                    {
-                        differs!(fails, "{id}: the saved list is not current");
-                    }
+                    // A save always makes the saved list current.
+                    domains
+                        .save(ListSnapshot::new(
+                            Domains::new(strings(&input["save_domains"])),
+                            Some(now()),
+                            ListSource::Custom,
+                        ))
+                        .unwrap();
                     // PHP's `saveToStorage` evicts the cache; the port leaves that to `flush_cache`.
                     flush_cache().await.unwrap();
                     let file: Value =
@@ -675,7 +710,7 @@ async fn run_storage(id: &str, input: &Value, expected: &Value) -> Result<(), St
                 }
                 "cache-load-precedence-over-storage" => {
                     // PHP's cache always wins; the port takes the newer list, which this cached list is.
-                    cache_list(store, LATER, json!(["cached-only.example"])).await;
+                    cache_list(store, later(), json!(["cached-only.example"])).await;
                     let domains = app.resolve::<DisposableDomains>().await;
                     if domains.list_source() != ListSource::Cache
                         || !domains.is_disposable("a@cached-only.example")
@@ -747,7 +782,7 @@ async fn run_storage(id: &str, input: &Value, expected: &Value) -> Result<(), St
                 }
                 "cache-whitelist-bypassed-when-cached" => {
                     // A cached list bypasses PHP's whitelist; the port applies the whitelist when it checks.
-                    cache_list(store, LATER, json!(input["cache_domains"])).await;
+                    cache_list(store, later(), json!(input["cache_domains"])).await;
                     let domains = app.resolve::<DisposableDomains>().await;
                     if expected["yopmail_disposable"] != json!(true) || domains.is_disposable("a@yopmail.com")
                     {
@@ -763,7 +798,7 @@ async fn run_storage(id: &str, input: &Value, expected: &Value) -> Result<(), St
                     }
                 }
                 "cache-named-store" => {
-                    cache_list(store, LATER, json!(["from-secondary.example"])).await;
+                    cache_list(store, later(), json!(["from-secondary.example"])).await;
                     let domains = app.resolve::<DisposableDomains>().await;
                     if !domains.is_disposable("a@from-secondary.example") {
                         differs!(fails, "{id}: the named store's list is not in effect");
@@ -920,6 +955,11 @@ async fn run_command(id: &str, input: &Value, expected: &Value) -> Result<(), St
         scratch.file("blocker", "a file where a directory should be");
         storage = scratch.path().join("blocker/disposable_domains.json");
     }
+    if input["storage_is_directory"].as_bool() == Some(true) {
+        // The storage path is a directory, which neither PHP nor the port can write.
+        storage = scratch.path().join("occupied/disposable_domains.json");
+        fs::create_dir_all(&storage).unwrap();
+    }
     if let Some(initial) = input.get("initial_storage") {
         fs::write(&storage, json!(initial).to_string()).unwrap();
     }
@@ -1046,7 +1086,7 @@ async fn run_command(id: &str, input: &Value, expected: &Value) -> Result<(), St
                 differs!(fails, "{id}: PHP: {expected}");
             }
         }
-        "command-update-unwritable-storage-fails" => {
+        "command-update-unwritable-storage-fails" | "command-update-storage-is-a-directory-fails" => {
             if expected["exit_code"] != json!(1) || port.exit_code != 1 || port.storage.is_some() {
                 differs!(
                     fails,

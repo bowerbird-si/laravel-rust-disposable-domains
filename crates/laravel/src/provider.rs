@@ -7,9 +7,7 @@ use laravel::config::{Config, Env};
 use laravel::container::{Container, Registrar};
 use laravel::foundation::ServiceProvider;
 use laravel::time::ExactDuration;
-use laravel_rust_disposable_domains_core::{
-    DisposableDomains, Domains, Fetcher, ListSource, MxFuture, MxResolver,
-};
+use laravel_rust_disposable_domains_core::{DisposableDomains, Domains, Fetcher, MxFuture, MxResolver};
 
 use crate::cache;
 use crate::config::DisposableDomainsConfig;
@@ -76,7 +74,10 @@ impl DisposableDomainsServiceProvider {
         }
     }
 
-    /// Starts from `domains` instead of the storage file, the cache and the bundled list.
+    /// Starts from `domains` instead of the storage file and the bundled list, and does not read
+    /// the cache when the application starts. The storage path still applies, so `disposable:update`
+    /// stores its list there, and the list in effect can change later as for any other list.
+    /// A resolver given with [`DisposableDomainsServiceProvider::mx_resolver`] applies here too.
     #[must_use]
     pub fn domains(self, domains: Domains) -> Self {
         Self {
@@ -152,17 +153,18 @@ async fn service(
         .blacklist(section.blacklist.iter().map(String::as_str))
         .fetch_limits(section.fetch_max_bytes, section.fetch_timeout)
         .min_domains(section.min_domains)
-        .mx_cache(section.mx_cache_ttl, section.mx_cache_capacity);
-    let from_cache = section.cache_enabled && domains.is_none();
-    match (&domains, mx_resolver) {
-        (Some(domains), _) => builder = builder.domains(domains.clone()),
-        (None, Some(resolver)) => {
-            builder = builder
-                .storage(section.storage_path(&config.app))
-                .mx_resolver(SharedResolver(resolver));
-        }
-        (None, None) => builder = builder.storage(section.storage_path(&config.app)),
+        .mx_cache(section.mx_cache_ttl, section.mx_cache_capacity)
+        .storage(section.storage_path(&config.app))
+        .clock(crate::manage::now);
+    // The resolver and the start list are independent settings: each applies with or without
+    // the other.
+    if let Some(resolver) = mx_resolver {
+        builder = builder.mx_resolver(SharedResolver(resolver));
     }
+    if let Some(domains) = &domains {
+        builder = builder.domains(domains.clone());
+    }
+    let from_cache = section.cache_enabled && domains.is_none();
     let service = builder
         .build()
         .map_err(|error| laravel::Error::msg(error.to_string()))?;
@@ -178,10 +180,7 @@ pub(crate) async fn adopt_from_cache(service: &DisposableDomains) -> laravel::Re
     let config = laravel::config().section::<DisposableDomainsConfig>().clone();
     let repository = cache::repository(&config).await?;
     if let Some(published) = cache::read(&repository, &config).await? {
-        let list = Domains::new(published.domains.iter().map(String::as_str));
-        if service.adopt(list, published.updated_at, ListSource::Cache) {
-            tracing::info!("using the disposable domain list from the cache");
-        }
+        refresh::adopt(service, published);
     }
     Ok(())
 }

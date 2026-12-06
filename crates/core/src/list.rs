@@ -1,7 +1,10 @@
+use std::borrow::Cow;
 use std::collections::HashSet;
 use std::sync::Arc;
 
-use crate::domain::normalize_domain;
+use serde_json::value::RawValue;
+
+use crate::domain::{normalize_borrowed, normalize_domain};
 
 /// An immutable set of normalised domain names. PHP's equivalent is the array behind
 /// `DisposableDomains::getDomains()`.
@@ -28,6 +31,10 @@ impl std::fmt::Debug for Domains {
     }
 }
 
+/// The longest list that is read, counting the elements that are not domain names. The bundled
+/// list has about 109,000 domains.
+pub const MAX_ENTRIES: usize = 1_000_000;
+
 /// Why a list of domains could not be parsed.
 #[derive(Debug, thiserror::Error)]
 #[non_exhaustive]
@@ -44,6 +51,9 @@ pub enum ParseError {
         /// The position of the element, from 0.
         index: usize,
     },
+    /// The array has more elements than [`MAX_ENTRIES`].
+    #[error("the list holds more than {MAX_ENTRIES} entries")]
+    TooManyEntries,
     /// No element is a domain name.
     #[error("the list holds no domain name")]
     NoValidDomains,
@@ -63,25 +73,42 @@ impl Domains {
     /// Parses a JSON array of domain names, the format of every source and of the storage file.
     ///
     /// Every element must be a string ([`ParseError::NotAString`]); a string that is not a DNS name
-    /// is left out. A list without a single domain name is [`ParseError::NoValidDomains`].
+    /// is left out. A list without a single domain name is [`ParseError::NoValidDomains`], a list
+    /// of more than [`MAX_ENTRIES`] elements is [`ParseError::TooManyEntries`].
     pub fn parse_json(bytes: &[u8]) -> Result<Self, ParseError> {
         Self::parse_json_counting(bytes).map(|(domains, _)| domains)
     }
 
     /// Parses a JSON array like [`Domains::parse_json`], and also returns how many strings were
     /// left out because they are not DNS names.
+    ///
+    /// The array is read in two passes: the first only finds its elements, the second reads and
+    /// normalises each one. Nothing is reserved for an element count the data claims.
     pub fn parse_json_counting(bytes: &[u8]) -> Result<(Self, usize), ParseError> {
-        let value: serde_json::Value = serde_json::from_slice(bytes)?;
-        let items = value.as_array().ok_or(ParseError::NotAnArray)?;
-        let mut set = HashSet::with_capacity(items.len());
+        let items: Vec<&RawValue> = serde_json::from_slice(bytes).map_err(|error| {
+            if error.classify() == serde_json::error::Category::Data {
+                ParseError::NotAnArray
+            } else {
+                ParseError::Json(error)
+            }
+        })?;
+        if items.len() > MAX_ENTRIES {
+            return Err(ParseError::TooManyEntries);
+        }
+        let mut set = HashSet::new();
         let mut invalid = 0;
         for (index, item) in items.iter().enumerate() {
-            let Some(text) = item.as_str() else {
-                return Err(ParseError::NotAString { index });
-            };
-            match normalize_domain(text) {
-                Some(domain) => {
-                    set.insert(domain.into_boxed_str());
+            let text: String =
+                serde_json::from_str(item.get()).map_err(|_| ParseError::NotAString { index })?;
+            match normalize_borrowed(&text) {
+                Some(Cow::Borrowed(name)) if name.len() == text.len() => {
+                    set.insert(text.into_boxed_str());
+                }
+                Some(Cow::Borrowed(name)) => {
+                    set.insert(name.into());
+                }
+                Some(Cow::Owned(name)) => {
+                    set.insert(name.into_boxed_str());
                 }
                 None => invalid += 1,
             }
@@ -89,12 +116,15 @@ impl Domains {
         Self::finish(set, invalid)
     }
 
-    /// Parses newline-separated domain names, the format of the bundled list, with the same rules
-    /// as [`Domains::parse_json`].
+    /// Parses newline-separated domain names, the format of the bundled list: one name per line,
+    /// blank lines skipped, with the same rules as [`Domains::parse_json`].
     pub fn parse_lines(text: &str) -> Result<(Self, usize), ParseError> {
         let mut set = HashSet::new();
         let mut invalid = 0;
-        for line in text.lines().map(str::trim) {
+        for (index, line) in text.lines().map(str::trim).enumerate() {
+            if index == MAX_ENTRIES {
+                return Err(ParseError::TooManyEntries);
+            }
             match normalize_domain(line) {
                 Some(domain) => {
                     set.insert(domain.into_boxed_str());
@@ -124,7 +154,7 @@ impl Domains {
 
     /// Whether `domain` is in the set, after [normalising](crate::normalize_domain) it.
     pub fn contains(&self, domain: &str) -> bool {
-        normalize_domain(domain).is_some_and(|normalized| self.has(&normalized))
+        normalize_borrowed(domain).is_some_and(|normalized| self.has(&normalized))
     }
 
     pub(crate) fn has(&self, normalized: &str) -> bool {

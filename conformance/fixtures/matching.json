@@ -290,7 +290,7 @@
         },
         {
             "id": "matching-domain-zero-falsy",
-            "ability": "disposable.domains.is_disposable",
+            "ability": "disposable.domains.parsing",
             "input": {
                 "op": "check_email",
                 "email": "user@0",
@@ -306,7 +306,7 @@
         },
         {
             "id": "matching-quoted-at-in-local-part",
-            "ability": "disposable.domains.is_disposable",
+            "ability": "disposable.domains.parsing",
             "input": {
                 "op": "check_email",
                 "email": "\"a@b\"@yopmail.com"
@@ -319,7 +319,7 @@
         },
         {
             "id": "matching-trailing-dot-domain",
-            "ability": "disposable.domains.is_disposable",
+            "ability": "disposable.domains.parsing",
             "input": {
                 "op": "check_email",
                 "email": "example@yopmail.com."
@@ -332,7 +332,7 @@
         },
         {
             "id": "matching-double-trailing-dot-domain",
-            "ability": "disposable.domains.is_disposable",
+            "ability": "disposable.domains.parsing",
             "input": {
                 "op": "check_email",
                 "email": "example@yopmail.com.."
@@ -345,7 +345,7 @@
         },
         {
             "id": "matching-punycode-listed-domain",
-            "ability": "disposable.domains.is_disposable",
+            "ability": "disposable.domains.parsing",
             "input": {
                 "op": "check_email",
                 "email": "user@account.xn--yaho-sqa.com"
@@ -358,7 +358,7 @@
         },
         {
             "id": "matching-unicode-idn-equivalent",
-            "ability": "disposable.domains.is_disposable",
+            "ability": "disposable.domains.parsing",
             "input": {
                 "op": "check_email",
                 "email": "user@account.yahóo.com"
@@ -384,7 +384,7 @@
         },
         {
             "id": "matching-bracketed-ipv4-literal",
-            "ability": "disposable.domains.is_disposable",
+            "ability": "disposable.domains.parsing",
             "input": {
                 "op": "check_email",
                 "email": "user@[127.0.0.1]"

@@ -3,7 +3,9 @@
 // Everything here is test code; `clippy.toml` only exempts `#[test]` functions from the unwrapping lints.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-use laravel_rust_disposable_domains_core::{BuildError, DisposableDomains, ListSource, StorageError};
+use laravel_rust_disposable_domains_core::{
+    BuildError, DisposableDomains, Domains, ListSnapshot, ListSource, StorageError,
+};
 
 struct Scratch(std::path::PathBuf);
 
@@ -70,4 +72,19 @@ fn the_storage_file_is_the_only_source_of_domains() {
     // With nothing else to load, a reload keeps the list in effect.
     assert_eq!(disposable.reload().unwrap(), ListSource::Storage(storage));
     assert!(disposable.is_disposable("example@custom.example"));
+}
+
+#[test]
+fn with_no_list_loaded_any_list_the_service_accepts_is_adopted() {
+    let disposable = DisposableDomains::bundled();
+    // Nothing is loaded, so even a list without a date is better than no list.
+    let undated = ListSnapshot::new(Domains::new(["yopmail.com"]), None, ListSource::Cache);
+    assert!(disposable.adopt(undated.clone()).unwrap());
+    assert_eq!(disposable.snapshot(), undated);
+    assert!(disposable.is_disposable("example@yopmail.com"));
+
+    // Once a list is loaded, a list without a date never replaces it.
+    let other = ListSnapshot::new(Domains::new(["other.example"]), None, ListSource::Cache);
+    assert!(!disposable.adopt(other).unwrap());
+    assert!(!disposable.is_disposable("example@other.example"));
 }

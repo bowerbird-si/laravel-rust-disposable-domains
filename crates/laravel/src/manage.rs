@@ -47,27 +47,36 @@ pub async fn flush_storage() -> laravel::Result<()> {
 }
 
 /// Forgets the list in the application's cache. PHP's `flushCache()`. The list in effect stays
-/// until [`reload`].
+/// until [`reload`]. With the cache off (`DISPOSABLE_EMAIL_CACHE=false`) there is nothing to
+/// forget, and this does nothing, as in PHP. A process whose list comes from the storage file
+/// puts that list back into the cache at its next reload, as PHP's `bootstrap()` does.
 pub async fn flush_cache() -> laravel::Result<()> {
     let config = laravel::config().section::<DisposableDomainsConfig>().clone();
+    if !config.cache_enabled {
+        return Ok(());
+    }
     let repository = cache::repository(&config).await?;
     cache::forget(&repository, &config).await
 }
 
 /// Stores `domains` in the application's cache with the current time, as `disposable:update` does,
 /// so every process that shares the store uses it at its next reload. PHP's `saveToCache($domains)`.
-/// An empty set stores nothing, as in PHP.
+/// An empty set stores nothing, as in PHP, and with the cache off (`DISPOSABLE_EMAIL_CACHE=false`)
+/// nothing is stored.
 pub async fn publish(domains: Domains) -> laravel::Result<()> {
     if domains.is_empty() {
         return Ok(());
     }
     let config = laravel::config().section::<DisposableDomainsConfig>().clone();
+    if !config.cache_enabled {
+        return Ok(());
+    }
     let repository = cache::repository(&config).await?;
     cache::write(&repository, &config, &cache::published(&domains, now())).await
 }
 
 /// The cache key of the list: PHP's `getCacheKey()`. It is the `DISPOSABLE_EMAIL_CACHE_KEY`
-/// setting.
+/// setting, which an application can also change in its configuration.
 #[must_use]
 pub fn cache_key() -> String {
     laravel::config()
@@ -76,7 +85,7 @@ pub fn cache_key() -> String {
         .clone()
 }
 
-/// The time now, in seconds since the Unix epoch, by the application's clock.
+/// The time now, in milliseconds since the Unix epoch, by the application's clock.
 pub(crate) fn now() -> i64 {
-    laravel::now().timestamp().as_second()
+    laravel::now().timestamp().as_millisecond()
 }

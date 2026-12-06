@@ -726,6 +726,10 @@ function runCommandUpdate(Harness $harness, string $casesDir, string $tmpDir, st
     $targetStorage = $storagePath;
     if (! empty($case['unwritable_storage'])) {
         $targetStorage = $tmpDir . '/missing-parent/disposable_domains.json';
+    } elseif (! empty($case['storage_is_directory'])) {
+        // The parent is there, but the storage path itself is a directory, which `file_put_contents` cannot write.
+        $targetStorage = $tmpDir . '/occupied/disposable_domains.json';
+        mkdir($targetStorage, 0o777, true);
     }
 
     $app = $harness->bootFreshApp($targetStorage, function (Application $app) use ($casesDir, $case): void {

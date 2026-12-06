@@ -40,7 +40,8 @@ enum SourceKind {
     File(PathBuf),
 }
 
-/// Why a source is not accepted.
+/// Why a source is not accepted. Every URL in these errors is [redacted](Source::redacted), so
+/// the error can be logged and shown.
 #[derive(Debug, thiserror::Error)]
 #[non_exhaustive]
 pub enum SourceError {
@@ -91,18 +92,18 @@ impl Source {
 
     /// An `https` URL that names a host and carries no credentials and no fragment.
     pub fn https(url: &str) -> Result<Self, SourceError> {
-        let parsed = Url::parse(url).map_err(|error| SourceError::InvalidUrl(url.to_owned(), error))?;
+        let parsed = Url::parse(url).map_err(|error| SourceError::InvalidUrl(redacted_url(url), error))?;
         if parsed.scheme() != "https" {
-            return Err(SourceError::InsecureScheme(url.to_owned()));
+            return Err(SourceError::InsecureScheme(redacted_url(url)));
         }
         if parsed.host_str().is_none_or(str::is_empty) {
-            return Err(SourceError::NoHost(url.to_owned()));
+            return Err(SourceError::NoHost(redacted_url(url)));
         }
         if !parsed.username().is_empty() || parsed.password().is_some() {
-            return Err(SourceError::Credentials(url.to_owned()));
+            return Err(SourceError::Credentials(redacted_url(url)));
         }
         if parsed.fragment().is_some() {
-            return Err(SourceError::Fragment(url.to_owned()));
+            return Err(SourceError::Fragment(redacted_url(url)));
         }
         Ok(Self {
             kind: SourceKind::Https(parsed),
@@ -125,7 +126,7 @@ impl Source {
     }
 
     fn file_url(url: &str) -> Result<Self, SourceError> {
-        let invalid = || SourceError::InvalidFileUrl(url.to_owned());
+        let invalid = || SourceError::InvalidFileUrl(redacted_url(url));
         let parsed = Url::parse(url).map_err(|_| invalid())?;
         if parsed.scheme() != "file" || parsed.query().is_some() || parsed.fragment().is_some() {
             return Err(invalid());
@@ -147,6 +148,16 @@ impl Source {
         }
     }
 
+    /// The source for an error message or a log line: a URL without its credentials and without
+    /// its query, which may hold a token.
+    #[must_use]
+    pub fn redacted(&self) -> String {
+        match &self.kind {
+            SourceKind::Https(url) => redacted_url(url.as_str()),
+            SourceKind::File(path) => path.display().to_string(),
+        }
+    }
+
     pub(crate) fn file_path(&self) -> Option<&Path> {
         match &self.kind {
             SourceKind::File(path) => Some(path),
@@ -157,7 +168,7 @@ impl Source {
 
 impl fmt::Debug for Source {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(self.as_str())
+        f.write_str(&self.redacted())
     }
 }
 
@@ -173,6 +184,31 @@ impl FromStr for Source {
     fn from_str(text: &str) -> Result<Self, Self::Err> {
         Self::parse(text)
     }
+}
+
+/// A URL for an error message or a log line: the credentials, if any, become `***`, and the
+/// query and the fragment are left out, as they may hold a token. Anything without a scheme is
+/// returned as it is.
+///
+/// ```
+/// use laravel_rust_disposable_domains_core::redacted_url;
+///
+/// assert_eq!(redacted_url("https://user:secret@example.com/list.json?token=abc#x"), "https://***@example.com/list.json");
+/// assert_eq!(redacted_url("https://example.com/list.json"), "https://example.com/list.json");
+/// assert_eq!(redacted_url("/etc/lists/domains.json"), "/etc/lists/domains.json");
+/// ```
+#[must_use]
+pub fn redacted_url(text: &str) -> String {
+    let Some((scheme, rest)) = text.split_once("://") else {
+        return text.to_owned();
+    };
+    let (authority, tail) = rest.split_at(rest.find(['/', '?', '#']).unwrap_or(rest.len()));
+    let host = match authority.rsplit_once('@') {
+        Some((_, host)) => format!("***@{host}"),
+        None => authority.to_owned(),
+    };
+    let path = tail.split_at(tail.find(['?', '#']).unwrap_or(tail.len())).0;
+    format!("{scheme}://{host}{path}")
 }
 
 #[cfg(test)]
@@ -192,13 +228,26 @@ mod tests {
             "https://example.com:8443/list.json"
         );
         assert_eq!(source.to_string(), "https://example.com/domains.json?raw=1");
-        assert_eq!(format!("{source:?}"), "https://example.com/domains.json?raw=1");
+        // Debug output and errors never show the query, which may hold a token.
+        assert_eq!(format!("{source:?}"), "https://example.com/domains.json");
+        assert_eq!(source.redacted(), "https://example.com/domains.json");
         assert_eq!(
             "https://example.com/domains.json?raw=1"
                 .parse::<Source>()
                 .unwrap(),
             source
         );
+    }
+
+    #[test]
+    fn errors_never_show_credentials_or_a_query() {
+        let error = Source::parse("https://user:secret@example.com/list.json?token=abc").unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            "`https://***@example.com/list.json` must not carry credentials"
+        );
+        assert!(!format!("{error:?}").contains("secret"));
+        assert!(!format!("{error:?}").contains("abc"));
     }
 
     #[test]
