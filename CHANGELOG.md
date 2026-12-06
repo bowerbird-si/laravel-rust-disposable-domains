@@ -9,7 +9,7 @@ versioning rules: while the version is `0.x`, a minor release may break, a patch
 ### Added
 
 - A Rust port of propaganistas/laravel-disposable-email 3.0.1 for Laravel for Rust: every PHP ability
-  is covered by a test or listed as a deliberate difference in `parity.toml` (34 covered, 19 different).
+  is covered by a test or listed as a deliberate difference in `parity.toml` (31 covered, 31 different).
 - `laravel-rust-disposable-domains-core`, the framework-free core: domain normalisation (IDNA, the part
   after the last `@`, one root dot removed), the `Domains` list, matching with whitelist, blacklist and
   subdomains, MX inspection behind an `MxResolver` trait (`hickory-resolver` with the `hickory`
@@ -23,9 +23,16 @@ versioning rules: while the version is `0.x`, a minor release may break, a patch
 - The domain list bundled by propaganistas/laravel-disposable-email 3.0.1 (109,388 domains), generated
   from the upstream file by `scripts/generate_domains.py`.
 - A blacklist of extra disposable domains, on top of the list.
-- `conformance/`: 105 cases run through the PHP package in a pinned image, and the same cases through
+- `conformance/`: 106 cases run through the PHP package in a pinned image, and the same cases through
   the port.
 - A `fuzz` crate with a `domain` target and a `bypass` target.
+- Every list carries its date in milliseconds since the Unix epoch, and the service keeps the newest:
+  `DisposableDomains::snapshot()` with `ListSnapshot`, the list with its date and its origin.
+- `Builder::clock`, which lets the service refuse a list dated more than a day ahead.
+- `redacted_url`, which removes the credentials and the query of a URL for error messages and log
+  lines.
+- Limits that hold wherever a list comes from: at least `DISPOSABLE_EMAIL_MIN_DOMAINS` domains, and at
+  most `DISPOSABLE_EMAIL_FETCH_MAX_BYTES`. Only regular files are read as sources.
 
 ### Fixed
 
@@ -37,3 +44,5 @@ Compared with the PHP package:
   list that came from the cache.
 - `disposable:update` no longer stores an empty list when no source is configured, and a failed
   source leaves the stored list untouched.
+- An address whose domain is not a DNS name, although the `email` rule accepts it, no longer passes
+  the rule.

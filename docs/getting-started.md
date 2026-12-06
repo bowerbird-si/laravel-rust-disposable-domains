@@ -25,13 +25,15 @@ let _builder = Application::configure().with_providers(|providers| {
 ```
 
 The provider registers the settings, the `DisposableDomains` service and the `disposable:update`
-command. Unless `DISPOSABLE_EMAIL_RELOAD_INTERVAL` is `0`, it also adds a tick that looks for a newer
-list every 15 minutes by default.
+command. Unless `DISPOSABLE_EMAIL_RELOAD_INTERVAL` is `0`, it also adds a tick, in the server and in
+the queue workers, that looks for a newer list every 15 minutes by default.
 
 ## Add the rule
 
 Put `Indisposable` on an email field. The rule checks that the value is an email address first, with the
-framework's `email` rule, so `email` is optional next to it:
+framework's `email` rule, so `email` is optional next to it. It never passes an address it cannot
+check: when the `email` rule accepts an address whose domain is not a DNS name, the rule fails it with
+the `email` rule's message.
 
 ```rust
 use laravel::validation::Valid;

@@ -43,8 +43,9 @@ The whitelist wins here as everywhere: a whitelisted domain passes before DNS is
 - The lookup is bounded: the default resolver gives up after 5 seconds.
 
 When the lookup fails, or the domain has no exchanger, the check adds none and the address passes that
-part, as PHP treats a `false` from `dns_get_record`. The failure is logged. The null MX record (`.`),
-which says a domain receives no mail, is dropped.
+part, as PHP treats a `false` from `dns_get_record`. The failure is logged, and it is not remembered:
+the next check asks DNS again, where PHP keeps the empty answer. The null MX record (`.`), which says
+a domain receives no mail, is dropped.
 
 ## The resolver
 

@@ -26,17 +26,17 @@ command = "conformance/generate.sh"
 outputs = ["conformance/fixtures"]
 
 [fixtures]
-count = 105
+count = 106
 source = "self"
 
 [parity]
 level = "full"
-verified = 2026-12-05
+verified = 2026-12-06
 
 # One row per upstream ability. The ids are shared with the Go port, which follows these fixtures.
 # A covered row names specific tests or cases: `crates/core/tests/conformance.rs::matching_matches_php`,
 # `conformance/cases/matching.json#matching-whitelist-exact`. A diverged row is listed under
-# "Differences from PHP" in the README.
+# "Differences from PHP" in the README, with its id.
 
 # ---- Configuration (config/disposable-email.php) ----
 
@@ -56,19 +56,22 @@ core = true
 id = "disposable.config.source_legacy"
 upstream = "source (legacy single-source fallback in disposable:update, default: unset)"
 status = "diverged"
-reason = "Only the `sources` list is read. The legacy single `source` key was replaced by `sources` before 3.0 and would need an untyped configuration to support."
+reason = "Only the `sources` list is read. The legacy single `source` key was replaced by `sources` before 3.0, and the port keeps to the current setting."
 tests = [
+  "crates/laravel/src/config.rs::defaults_are_phps",
   "crates/laravel/tests/conformance.rs::fetching_and_the_command_match_php_except_where_the_port_differs_on_purpose",
   "conformance/cases/fetcher_command.json#command-update-legacy-source-fallback",
 ]
 
 [[ability]]
 id = "disposable.config.fetcher"
-upstream = "fetcher (default: Fetcher\\DefaultFetcher::class)"
-status = "covered"
+upstream = "fetcher (default: Fetcher\\DefaultFetcher::class), a class name"
+status = "diverged"
+reason = "PHP names a fetcher class in its configuration and checks that it implements the contract while the command runs. The port takes a `Fetcher` value on the provider, `DisposableDomainsServiceProvider::fetcher`, so an object that cannot fetch cannot be given."
 tests = [
   "crates/laravel/tests/conformance.rs::fetching_and_the_command_match_php_except_where_the_port_differs_on_purpose",
   "conformance/cases/fetcher_command.json#command-update-custom-fetcher",
+  "conformance/cases/fetcher_command.json#command-update-invalid-fetcher-fails",
 ]
 
 [[ability]]
@@ -88,6 +91,7 @@ upstream = "whitelist (default: [])"
 status = "covered"
 tests = [
   "crates/laravel/tests/service.rs::reads_the_whitelist_the_blacklist_and_subdomains_from_the_environment",
+  "crates/laravel/src/config.rs::reads_the_environment",
   "conformance/cases/config.json#config-accessors-whitelist",
 ]
 core = true
@@ -98,16 +102,19 @@ upstream = "include_subdomains (default: false)"
 status = "covered"
 tests = [
   "crates/laravel/tests/service.rs::reads_the_whitelist_the_blacklist_and_subdomains_from_the_environment",
+  "crates/laravel/src/config.rs::reads_the_environment",
   "conformance/cases/config.json#config-accessors-include-subdomains",
 ]
 core = true
 
 [[ability]]
 id = "disposable.config.cache_enabled"
-upstream = "cache.enabled (default: true)"
+upstream = "cache.enabled (default: true); with it off nothing is read from or written to the cache"
 status = "covered"
 tests = [
   "crates/laravel/tests/conformance.rs::storage_and_cache_match_php_except_where_the_port_differs_on_purpose",
+  "crates/laravel/tests/service.rs::with_the_cache_off_nothing_is_read_written_or_forgotten",
+  "crates/laravel/tests/command.rs::with_the_cache_off_the_command_needs_no_cache_store_and_publishes_nothing",
   "conformance/cases/storage_cache.json#cache-disabled-skips-cache",
 ]
 
@@ -117,6 +124,7 @@ upstream = "cache.store (default: 'default')"
 status = "covered"
 tests = [
   "crates/laravel/tests/conformance.rs::storage_and_cache_match_php_except_where_the_port_differs_on_purpose",
+  "crates/laravel/tests/command.rs::an_unknown_cache_store_stops_the_application",
   "conformance/cases/storage_cache.json#cache-named-store",
 ]
 
@@ -126,6 +134,7 @@ upstream = "cache.key (default: 'disposable_email:domains')"
 status = "covered"
 tests = [
   "crates/laravel/tests/conformance.rs::config_matches_php_except_where_the_port_differs_on_purpose",
+  "crates/laravel/src/config.rs::defaults_are_phps",
   "conformance/cases/config.json#config-accessors-cache-key",
 ]
 
@@ -147,6 +156,7 @@ status = "covered"
 tests = [
   "crates/core/src/bundled.rs::knows_the_services_the_php_tests_use",
   "crates/core/src/bundled.rs::bundle_is_the_generated_list",
+  "crates/core/src/bundled.rs::the_licence_of_the_list_is_shipped_with_it",
   "crates/core/tests/service.rs::loads_the_storage_file_else_the_bundled_list",
   "conformance/cases/matching.json#matching-bundled-summary",
 ]
@@ -154,7 +164,7 @@ core = true
 
 [[ability]]
 id = "disposable.domains.is_disposable"
-upstream = "DisposableDomains::isDisposable(string $email, bool $checkMx = false)"
+upstream = "DisposableDomains::isDisposable(string $email, bool $checkMx = false): an address whose domain is on the list is disposable"
 status = "covered"
 tests = [
   "crates/core/tests/service.rs::matches_the_php_list_tests",
@@ -163,6 +173,30 @@ tests = [
   "conformance/cases/matching.json#matching-exact-yopmail",
   "conformance/cases/matching.json#matching-no-at-bare-domain",
   "conformance/cases/matching.json#matching-trailing-whitespace-domain",
+]
+core = true
+
+[[ability]]
+id = "disposable.domains.parsing"
+upstream = "The part after the first `@`, lowercased with `strtolower`, compared with the list as it is spelled"
+status = "diverged"
+reason = "The domain is the part after the last `@`, and every domain is normalised before it is compared: IDNA to ASCII, lowercase, and without its final root dot. So a quoted local part that holds an `@`, the Unicode spelling of a listed name, a full-width spelling and a listed domain followed by a root dot are disposable here and pass in PHP. A domain that is not a DNS name is not disposable, and input over 4 KiB is not a name at all; the validation rule rejects such an address with the `email` rule's message instead of passing it."
+tests = [
+  "crates/core/src/domain.rs::extracts_the_domain_after_the_last_at",
+  "crates/core/src/domain.rs::a_normalised_name_is_borrowed_and_a_long_spelling_is_the_same_name",
+  "crates/core/src/domain.rs::input_over_the_limit_is_not_a_name_whatever_it_maps_to",
+  "crates/core/tests/service.rs::quoted_local_parts_and_other_spellings_of_a_listed_domain_are_disposable",
+  "crates/core/tests/service.rs::a_long_spelling_of_a_listed_domain_is_disposable_up_to_the_input_limit",
+  "crates/laravel/tests/rule.rs::spellings_php_misses_are_rejected",
+  "crates/laravel/tests/rule.rs::an_address_whose_domain_the_service_cannot_read_is_rejected_not_passed",
+  "crates/core/tests/conformance.rs::matching_matches_php_except_where_the_port_differs_on_purpose",
+  "crates/laravel/tests/conformance.rs::validation_matches_php_except_where_the_port_differs_on_purpose",
+  "conformance/cases/matching.json#matching-quoted-at-in-local-part",
+  "conformance/cases/matching.json#matching-unicode-idn-equivalent",
+  "conformance/cases/matching.json#matching-trailing-dot-domain",
+  "conformance/cases/matching.json#matching-domain-zero-falsy",
+  "conformance/cases/validation.json#validation-quoted-local-part-at-listed-domain",
+  "conformance/cases/validation.json#validation-full-width-spelling-at-listed-domain",
 ]
 core = true
 
@@ -226,7 +260,6 @@ status = "covered"
 tests = [
   "crates/core/tests/service.rs::mx_targets_match_at_label_boundaries_whatever_the_subdomain_setting",
   "crates/core/tests/service.rs::mx_targets_are_normalised_and_the_null_mx_is_dropped",
-  "crates/core/tests/service.rs::the_mail_exchanger_of_a_subdomain_counts_even_when_it_is_the_subdomain_itself",
   "crates/core/tests/conformance.rs::mx_inspection_matches_php_except_where_the_port_differs_on_purpose",
   "conformance/cases/mx.json#mx-front-domain-matches-mx-subdomain-with-include-subdomains-false",
   "conformance/cases/mx.json#mx-uppercase-and-trailing-dot",
@@ -236,13 +269,26 @@ tests = [
 core = true
 
 [[ability]]
+id = "disposable.domains.mx_same_host"
+upstream = "A mail exchanger equal to the address's own domain is dropped as a duplicate, so its parents are not matched"
+status = "diverged"
+reason = "A mail exchanger that is the address's own domain is matched through its parents like any other, so a subdomain whose mail exchanger is itself is disposable when its parent domain is listed. PHP removes the target as a duplicate of the domain first."
+tests = [
+  "crates/core/tests/service.rs::the_mail_exchanger_of_a_subdomain_counts_even_when_it_is_the_subdomain_itself",
+  "crates/core/tests/conformance.rs::mx_inspection_matches_php_except_where_the_port_differs_on_purpose",
+  "conformance/cases/mx.json#mx-same-host-as-email-domain-include-subdomains-false",
+]
+core = true
+
+[[ability]]
 id = "disposable.domains.mx_memoization"
 upstream = "In-memory $mxCache of resolved MX targets, keyed by domain"
 status = "diverged"
-reason = "Targets are remembered per domain for a time to live (5 minutes by default) and at most 10,000 domains. PHP remembers every domain for the lifetime of the object, and a failed lookup is not remembered."
+reason = "Targets are remembered per domain for a time to live (5 minutes by default) and at most 10,000 domains. PHP remembers every domain for the lifetime of the object, and keeps the empty answer of a failed lookup; the port asks DNS again after a failure."
 tests = [
   "crates/core/tests/service.rs::targets_are_remembered_per_domain_not_per_verdict",
   "crates/core/tests/service.rs::the_mx_cache_is_bounded_and_expires",
+  "crates/core/tests/service.rs::a_failed_lookup_adds_no_exchanger_and_is_not_remembered",
   "crates/core/tests/conformance.rs::mx_inspection_matches_php_except_where_the_port_differs_on_purpose",
   "conformance/cases/mx.json#mx-memoization-and-resolver-reset",
 ]
@@ -262,7 +308,7 @@ tests = [
 id = "disposable.domains.get_domains"
 upstream = "DisposableDomains::getDomains()"
 status = "diverged"
-reason = "`domains()` returns the list without the whitelist applied; the whitelist is applied when an address is checked, so changing it needs no cache flush. PHP removes the whitelisted entries when it loads the list."
+reason = "`domains()` returns the list without the whitelist applied; the whitelist is applied when an address is checked, so changing it needs no cache flush. PHP removes the whitelisted entries when it loads the list from storage or from the bundled list, and skips the whitelist for a list that came from the cache."
 tests = [
   "crates/core/tests/service.rs::whitelist_wins_and_blacklist_adds",
   "crates/core/tests/conformance.rs::matching_matches_php_except_where_the_port_differs_on_purpose",
@@ -271,13 +317,17 @@ tests = [
 
 [[ability]]
 id = "disposable.domains.bootstrap"
-upstream = "DisposableDomains::bootstrap()"
-status = "covered"
+upstream = "DisposableDomains::bootstrap(): the cached list, else the storage file, else the bundled list"
+status = "diverged"
+reason = "`reload()` loads the storage file, else the bundled list, whatever their dates, and then takes a cached list only when it is newer; PHP always prefers the cache. A storage file that is not a list is an error and the list in effect stays, where PHP flushes the cache and throws a `TypeError`. A list with fewer domain names than `DISPOSABLE_EMAIL_MIN_DOMAINS` is refused."
 tests = [
+  "crates/core/tests/service.rs::reload_loads_the_storage_file_whatever_the_dates",
   "crates/laravel/tests/service.rs::the_storage_and_cache_helpers_do_what_phps_methods_do",
   "crates/laravel/tests/conformance.rs::storage_and_cache_match_php_except_where_the_port_differs_on_purpose",
   "conformance/cases/storage_cache.json#cache-load-precedence-over-storage",
+  "conformance/cases/storage_cache.json#storage-corrupt-json-error",
 ]
+core = true
 
 [[ability]]
 id = "disposable.domains.get_whitelist"
@@ -325,11 +375,13 @@ tests = [
 id = "disposable.storage.load"
 upstream = "getFromStorage(): the storage file, else the bundled list, minus the whitelist"
 status = "diverged"
-reason = "The newer of the storage file and the bundled list is loaded, so a storage file older than the release's bundled list no longer shadows it. A storage file that is not a list falls back to the bundled list, where PHP throws a TypeError. The whitelist is applied when an address is checked, not when the list is loaded."
+reason = "When the service is built with the bundled list, the newer of the storage file and the bundled list is loaded, so a storage file older than the release's bundled list no longer shadows it; `reload()`, and a build without the bundled list, take the storage file whatever its date. A storage file that is not a list, that holds fewer domain names than the minimum, or that is dated more than a day ahead of the clock, is not loaded and the bundled list takes its place, where PHP throws a `TypeError`. The whitelist is applied when an address is checked, not when the list is loaded."
 tests = [
   "crates/core/tests/service.rs::loads_the_storage_file_else_the_bundled_list",
   "crates/core/tests/service.rs::the_newer_of_the_storage_file_and_the_bundled_list_wins",
   "crates/core/tests/service.rs::an_unusable_storage_file_falls_back_to_the_bundled_list",
+  "crates/core/tests/service.rs::the_minimum_size_holds_for_every_list_but_the_one_the_builder_starts_with",
+  "crates/core/tests/service.rs::a_list_dated_far_ahead_of_the_clock_is_refused_unless_it_is_loaded_explicitly",
   "crates/laravel/tests/conformance.rs::storage_and_cache_match_php_except_where_the_port_differs_on_purpose",
   "conformance/cases/storage_cache.json#storage-corrupt-json-error",
 ]
@@ -339,9 +391,10 @@ core = true
 id = "disposable.storage.save"
 upstream = "DisposableDomains::saveToStorage(array $domains)"
 status = "diverged"
-reason = "The file is written atomically (a temporary file in the same directory, then a rename, with the directory created) and the stored list becomes current at once. The cache is not evicted here: a cached list older than the stored one is never used, and `flush_cache()` is separate. PHP writes the file in place, keeps the previous list until `bootstrap()` runs, and forgets the cached list."
+reason = "The file is written atomically (a temporary file in the same directory, then a rename, with the directory created) and the stored list becomes current at once, whatever its date. A list with fewer domain names than the minimum is refused and nothing is written. The cache is not evicted here: a cached list older than the stored one is never used, and `flush_cache()` is separate. PHP writes the file in place, keeps the previous list until `bootstrap()` runs, and forgets the cached list."
 tests = [
   "crates/core/tests/service.rs::saves_flushes_reloads_and_refreshes",
+  "crates/core/tests/service.rs::the_minimum_size_holds_for_every_list_but_the_one_the_builder_starts_with",
   "crates/laravel/tests/conformance.rs::storage_and_cache_match_php_except_where_the_port_differs_on_purpose",
   "conformance/cases/storage_cache.json#storage-save-writes-file-and-evicts-cache",
 ]
@@ -382,10 +435,13 @@ tests = [
 id = "disposable.cache.load"
 upstream = "getFromCache(): a cached non-empty array is used as the list"
 status = "diverged"
-reason = "The cached list is used when it is newer than the storage file and the bundled list, where PHP always prefers it. It is stored with the time it was updated; a bare list, as PHP's cache holds, has no date and loses to every dated list. The whitelist is applied to it, where PHP skips the whitelist for a cached list."
+reason = "The cached list is used when it is newer than the list loaded from the storage file or the bundled list, and while the application runs only when it is strictly newer than the list in effect; PHP always prefers the cache. It is stored with the time it was updated, in milliseconds. A bare list, as PHP's cache holds, has no date and is used only when nothing else is loaded. A list with fewer domain names than the minimum, or one dated more than a day ahead of the clock, is refused. The whitelist is applied to it, where PHP skips the whitelist for a cached list."
 tests = [
   "crates/laravel/tests/service.rs::a_newer_list_in_the_cache_is_used_from_the_start",
   "crates/laravel/tests/service.rs::an_older_cached_list_loses_and_a_value_that_is_no_list_is_forgotten",
+  "crates/laravel/tests/service.rs::a_list_another_process_published_is_taken_over_by_the_reload",
+  "crates/laravel/tests/service.rs::a_cached_list_the_service_cannot_trust_is_refused",
+  "crates/laravel/src/cache.rs::a_cached_value_is_read_when_it_is_a_list",
   "crates/laravel/tests/conformance.rs::storage_and_cache_match_php_except_where_the_port_differs_on_purpose",
   "conformance/cases/storage_cache.json#cache-load-precedence-over-storage",
   "conformance/cases/storage_cache.json#cache-whitelist-bypassed-when-cached",
@@ -393,11 +449,12 @@ tests = [
 
 [[ability]]
 id = "disposable.cache.save"
-upstream = "DisposableDomains::saveToCache(?array $domains = null)"
+upstream = "DisposableDomains::saveToCache(?array $domains = null), stored forever"
 status = "diverged"
-reason = "`publish` stores the list with the current time for `DISPOSABLE_EMAIL_CACHE_TTL` (a year): the framework's cache has no entry that never expires, as PHP's `forever`. An empty set stores nothing, as in PHP."
+reason = "`publish` stores the list with the time it was updated, for `DISPOSABLE_EMAIL_CACHE_TTL` (a year): the framework's cache has no entry that never expires, as PHP's `forever`. An empty set stores nothing, and with the cache off nothing is stored, as in PHP."
 tests = [
   "crates/laravel/tests/service.rs::the_storage_and_cache_helpers_do_what_phps_methods_do",
+  "crates/laravel/tests/service.rs::with_the_cache_off_nothing_is_read_written_or_forgotten",
   "crates/laravel/tests/conformance.rs::storage_and_cache_match_php_except_where_the_port_differs_on_purpose",
   "conformance/cases/storage_cache.json#cache-save-and-flush",
 ]
@@ -408,13 +465,15 @@ upstream = "DisposableDomains::flushCache()"
 status = "covered"
 tests = [
   "crates/laravel/tests/service.rs::the_storage_and_cache_helpers_do_what_phps_methods_do",
+  "crates/laravel/tests/service.rs::a_flushed_cache_is_filled_again_from_the_storage_file_by_the_next_reload",
   "conformance/cases/storage_cache.json#cache-save-and-flush",
 ]
 
 [[ability]]
 id = "disposable.cache.invalid_recovery"
 upstream = "A string or empty cache value is flushed and the list is loaded from storage"
-status = "covered"
+status = "diverged"
+reason = "A cached value that is not a list is forgotten and the list is loaded from the storage file or the bundled list, as in PHP. PHP then stores that list back into the cache at once; the port does so at its next reload, and only from the storage file."
 tests = [
   "crates/laravel/tests/service.rs::an_older_cached_list_loses_and_a_value_that_is_no_list_is_forgotten",
   "crates/laravel/tests/conformance.rs::storage_and_cache_match_php_except_where_the_port_differs_on_purpose",
@@ -445,21 +504,28 @@ tests = [
 
 [[ability]]
 id = "disposable.fetcher.contract"
-upstream = "Contracts\\Fetcher::handle($url): array"
-status = "covered"
+upstream = "Contracts\\Fetcher::handle($url): array, which returns the decoded list"
+status = "diverged"
+reason = "A fetcher returns the raw body of a source (`Fetcher::fetch(FetchRequest)`, bytes), and the service checks that it is a JSON array of domain names; PHP's fetcher returns the decoded value itself, and whatever is not a string in it reaches the list. The request carries the size limit and the timeout, and a body over the limit is refused whoever returned it."
 tests = [
+  "crates/core/src/fetch.rs::request_exposes_its_limits",
+  "crates/core/tests/service.rs::a_fetcher_that_ignores_the_size_limit_is_stopped",
   "crates/core/tests/service.rs::an_update_fetches_mergers_and_stores",
-  "crates/core/tests/service.rs::a_failed_update_leaves_the_stored_list_untouched",
   "crates/laravel/tests/conformance.rs::fetching_and_the_command_match_php_except_where_the_port_differs_on_purpose",
+  "conformance/cases/fetcher_command.json#command-update-custom-fetcher",
 ]
+core = true
 
 [[ability]]
 id = "disposable.fetcher.default"
 upstream = "Fetcher\\DefaultFetcher::handle($url)"
 status = "diverged"
-reason = "`LaravelFetcher` fetches `https` URLs only, follows no redirect, requires a 2xx status, and stops at a size limit and a deadline. A list must be an array of strings, where PHP passes other elements along. Files are read by the service, from absolute paths only; PHP's `file_get_contents` also reads `http` URLs and PHP stream wrappers."
+reason = "`LaravelFetcher` fetches `https` URLs only, follows no redirect, requires a `2xx` status, and stops at a size limit and a deadline. Files are read by the service, from absolute paths only, and only when they are regular files; PHP's `file_get_contents` also reads `http` URLs and PHP stream wrappers. Errors never show the query of a URL, which may hold a token."
 tests = [
   "crates/laravel/tests/command.rs::refuses_redirects_and_oversized_bodies",
+  "crates/laravel/tests/command.rs::an_error_never_shows_the_query_of_a_source",
+  "crates/core/tests/service.rs::a_file_source_must_be_a_regular_file",
+  "crates/core/src/source.rs::errors_never_show_credentials_or_a_query",
   "crates/laravel/tests/conformance.rs::fetching_and_the_command_match_php_except_where_the_port_differs_on_purpose",
   "conformance/cases/fetcher_command.json#fetcher-default-valid-local",
   "conformance/cases/fetcher_command.json#fetcher-default-mixed-array",
@@ -480,16 +546,30 @@ core = true
 
 [[ability]]
 id = "disposable.command.update_multi_source"
-upstream = "disposable:update with several sources"
+upstream = "disposable:update with several sources, all fetched and merged"
 status = "covered"
 tests = [
   "crates/laravel/tests/command.rs::fetches_merges_and_stores_file_sources",
+  "crates/laravel/tests/conformance.rs::fetching_and_the_command_match_php_except_where_the_port_differs_on_purpose",
   "conformance/cases/fetcher_command.json#command-update-multiple-sources-merged",
 ]
 
 [[ability]]
+id = "disposable.command.update_sorted_unique"
+upstream = "The stored list keeps the order of the sources and their duplicates"
+status = "diverged"
+reason = "The stored list is sorted and has no duplicates: domains are normalised and kept as a set. PHP stores the merged arrays as they came."
+tests = [
+  "crates/laravel/tests/command.rs::fetches_merges_and_stores_file_sources",
+  "crates/core/tests/service.rs::an_update_fetches_mergers_and_stores",
+  "crates/laravel/tests/conformance.rs::fetching_and_the_command_match_php_except_where_the_port_differs_on_purpose",
+  "conformance/cases/fetcher_command.json#command-update-multiple-sources-merged",
+]
+core = true
+
+[[ability]]
 id = "disposable.command.update_failure_preserves_storage"
-upstream = "disposable:update leaves the stored list untouched when a fetch fails"
+upstream = "disposable:update leaves the stored list untouched when it fails"
 status = "covered"
 tests = [
   "crates/laravel/tests/command.rs::a_failed_fetch_leaves_the_stored_list_and_says_why",
@@ -497,6 +577,63 @@ tests = [
   "crates/laravel/tests/conformance.rs::fetching_and_the_command_match_php_except_where_the_port_differs_on_purpose",
   "conformance/cases/fetcher_command.json#command-update-second-source-fails-preserves-storage",
 ]
+
+[[ability]]
+id = "disposable.command.update_no_sources"
+upstream = "disposable:update with no source stores an empty list, after which every address passes"
+status = "diverged"
+reason = "An update with no source is refused and nothing is written, as for any list smaller than `DISPOSABLE_EMAIL_MIN_DOMAINS`: an empty list would let every address pass."
+tests = [
+  "crates/core/tests/service.rs::the_minimum_size_guards_the_list_and_a_missing_storage_path_keeps_the_update_in_memory",
+  "crates/laravel/tests/conformance.rs::fetching_and_the_command_match_php_except_where_the_port_differs_on_purpose",
+  "conformance/cases/fetcher_command.json#command-update-empty-sources-no-legacy",
+]
+
+[[ability]]
+id = "disposable.command.update_non_array_sources"
+upstream = "disposable:update with sources that are not an array: `Source URLs should be defined in an array`, exit code 1"
+status = "diverged"
+reason = "The sources are a typed setting, a list of strings. A source that is not an `https` URL or the path of a file stops the application when it starts, with a message that names `DISPOSABLE_EMAIL_SOURCES`; PHP reports it from the command."
+tests = [
+  "crates/laravel/src/config.rs::a_bad_source_is_reported_by_sources",
+  "crates/laravel/tests/service.rs::settings_the_package_cannot_work_with_stop_the_application",
+  "crates/laravel/tests/conformance.rs::fetching_and_the_command_match_php_except_where_the_port_differs_on_purpose",
+  "conformance/cases/fetcher_command.json#command-update-non-array-sources-fails",
+]
+
+[[ability]]
+id = "disposable.command.update_invalid_fetcher"
+upstream = "disposable:update with a fetcher class that does not implement the contract: `X should implement Contracts\\Fetcher`, exit code 1"
+status = "diverged"
+reason = "The fetcher is a `Fetcher` value given to the provider, so an object that cannot fetch cannot be configured, and the check PHP makes while the command runs cannot fail."
+tests = [
+  "crates/laravel/tests/conformance.rs::fetching_and_the_command_match_php_except_where_the_port_differs_on_purpose",
+  "conformance/cases/fetcher_command.json#command-update-invalid-fetcher-fails",
+]
+
+[[ability]]
+id = "disposable.command.update_unwritable_storage"
+upstream = "disposable:update with a storage path that cannot be written: `Could not write to storage (path)!`, exit code 1, the list in effect stays"
+status = "covered"
+tests = [
+  "crates/core/src/storage.rs::leaves_a_temporary_file_of_an_earlier_run_alone",
+  "crates/laravel/tests/conformance.rs::fetching_and_the_command_match_php_except_where_the_port_differs_on_purpose",
+  "conformance/cases/fetcher_command.json#command-update-unwritable-storage-fails",
+  "conformance/cases/fetcher_command.json#command-update-storage-is-a-directory-fails",
+]
+core = true
+
+[[ability]]
+id = "disposable.command.update_fetch_exception"
+upstream = "disposable:update when a fetcher throws: the command ends and the stored list stays"
+status = "covered"
+tests = [
+  "crates/laravel/tests/command.rs::a_failed_fetch_leaves_the_stored_list_and_says_why",
+  "crates/core/tests/service.rs::a_failed_update_leaves_the_stored_list_untouched",
+  "crates/laravel/tests/conformance.rs::fetching_and_the_command_match_php_except_where_the_port_differs_on_purpose",
+  "conformance/cases/fetcher_command.json#command-update-fetch-failure-preserves-storage",
+]
+core = true
 
 # ---- Validation rule ----
 
@@ -558,13 +695,23 @@ core = true
 
 [[ability]]
 id = "disposable.rule.message"
-upstream = "$fail('validation.indisposable')->translate()"
+upstream = "$fail('validation.indisposable'): without a translation, the key itself is the message"
+status = "covered"
+tests = [
+  "crates/laravel/tests/rule.rs::a_disposable_address_is_rejected_with_the_message",
+  "crates/laravel/tests/conformance.rs::validation_matches_php_except_where_the_port_differs_on_purpose",
+  "conformance/cases/validation.json#validation-rule-object-disposable-default-message",
+]
+
+[[ability]]
+id = "disposable.rule.translation"
+upstream = "$fail('validation.indisposable')->translate(): the text of validation.php replaces the key"
 status = "diverged"
-reason = "A disposable address fails with the built-in message `Disposable email addresses are not allowed.`, the text PHP's UPGRADING.md tells applications to add to `validation.php`. `Indisposable::message` replaces it; there is no translation lookup."
+reason = "The rule does not look its message up in the application's translations. A disposable address fails with the built-in message `Disposable email addresses are not allowed.`, the text PHP's UPGRADING.md tells applications to add to `validation.php`; `Indisposable::message` replaces it with a text of the application's own."
 tests = [
   "crates/laravel/tests/rule.rs::a_custom_message_replaces_only_the_disposable_message",
   "crates/laravel/tests/conformance.rs::validation_matches_php_except_where_the_port_differs_on_purpose",
-  "conformance/cases/validation.json#validation-rule-object-disposable-default-message",
+  "conformance/cases/validation.json#validation-rule-object-disposable-translated-message",
 ]
 
 # ---- Service provider, container and facade ----
@@ -609,24 +756,29 @@ status = "diverged"
 reason = "The settings are a typed config section, `DisposableDomainsConfig`, read from `DISPOSABLE_EMAIL_*` environment variables and changed in `with_config`. There is no configuration file to publish."
 tests = [
   "crates/laravel/src/config.rs::defaults_are_phps",
+  "crates/laravel/src/config.rs::reads_the_environment",
   "crates/laravel/tests/conformance.rs::config_matches_php_except_where_the_port_differs_on_purpose",
-  "conformance/cases/config.json#config-defaults",
+  "conformance/cases/config.json#config-provider-publish-tag",
 ]
 
 [[ability]]
 id = "disposable.container.binding"
-upstream = "The disposable_email.domains singleton and its DisposableDomains::class alias"
-status = "covered"
+upstream = "The disposable_email.domains singleton in the container, with DisposableDomains::class as its alias"
+status = "diverged"
+reason = "The container binds the `DisposableDomains` type, which handlers, commands and ticks get as `Inject<DisposableDomains>` or through `laravel_rust_disposable_domains::domains()`. There is no string key to resolve."
 tests = [
+  "crates/laravel/tests/service.rs::starts_with_the_bundled_list_and_phps_settings",
   "crates/laravel/tests/conformance.rs::config_matches_php_except_where_the_port_differs_on_purpose",
   "conformance/cases/config.json#config-provider-binding",
 ]
 
 [[ability]]
 id = "disposable.facade"
-upstream = "Facades\\DisposableDomains"
-status = "covered"
+upstream = "Facades\\DisposableDomains, a static facade over the container singleton"
+status = "diverged"
+reason = "There is no facade class. `laravel_rust_disposable_domains::domains()` resolves the service, and the checks are its methods."
 tests = [
+  "crates/laravel/tests/service.rs::starts_with_the_bundled_list_and_phps_settings",
   "crates/laravel/tests/conformance.rs::config_matches_php_except_where_the_port_differs_on_purpose",
   "conformance/cases/config.json#config-facade-resolution",
 ]

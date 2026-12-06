@@ -42,11 +42,16 @@ See [Configuration](configuration.md) for defaults and for the settings the port
 Keep `email` next to the rule or leave it out: the rule makes the same check itself and shows the same
 message.
 
+The rule never passes an address it cannot check. When the `email` rule accepts an address whose domain
+is not a DNS name, such as a label that starts with a hyphen, the rule fails it with the `email` rule's
+message; PHP's rule passes it.
+
 ## The service
 
 Get the service with `Inject<DisposableDomains>` in a handler, a command or a tick, or with
-`domains().await?` anywhere else in the application. That is PHP's `DisposableDomains` facade and the
-container binding `disposable_email.domains`.
+`domains().await?` anywhere else in the application. That stands in for PHP's `DisposableDomains`
+facade and its container binding `disposable_email.domains`: the service is bound by its type, and
+there is no string key.
 
 | PHP | Rust |
 | --- | --- |
@@ -65,7 +70,7 @@ container binding `disposable_email.domains`.
 | `DisposableDomains::flushStorage()` | `flush_storage().await?` |
 | `DisposableDomains::flushCache()` | `flush_cache().await?` |
 | `DisposableDomains::saveToCache($domains)` | `publish(domains).await?` |
-| `DisposableDomains::saveToStorage($domains)` | `domains.save(&list, updated_at)?` (`updated_at` in Unix seconds) |
+| `DisposableDomains::saveToStorage($domains)` | `domains.save(ListSnapshot::new(list, Some(updated_at), ListSource::Custom))?` (`updated_at` in Unix milliseconds) |
 | `DisposableDomains::setWhitelist(..)` | `DISPOSABLE_EMAIL_WHITELIST`, or `with_config` |
 | `DisposableDomains::setIncludeSubdomains(..)` | `DISPOSABLE_EMAIL_INCLUDE_SUBDOMAINS`, or `with_config` |
 | `DisposableDomains::setStoragePath(..)` | `DISPOSABLE_EMAIL_STORAGE`, or `with_config` |

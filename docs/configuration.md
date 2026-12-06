@@ -47,7 +47,9 @@ a JSON array of domain names, sorted and without duplicates, which PHP's package
 
 ### `DISPOSABLE_EMAIL_WHITELIST`
 
-Domains that are never disposable, comma-separated: PHP's `whitelist`. Default: none.
+Domains that are never disposable, comma-separated: PHP's `whitelist`. Default: none. Entries are
+normalised, so `MAIL.example.org` whitelists `mail.example.org`. A whitelisted domain also lets its
+subdomains pass, unless they are listed themselves.
 
 ### `DISPOSABLE_EMAIL_INCLUDE_SUBDOMAINS`
 
@@ -56,18 +58,22 @@ Domains that are never disposable, comma-separated: PHP's `whitelist`. Default: 
 
 ### `DISPOSABLE_EMAIL_CACHE`
 
-`false` to keep the list out of the application's cache: PHP's `cache.enabled`. Default: `true`.
+`false` to keep the list out of the application's cache: PHP's `cache.enabled`. Default: `true`. With
+the cache off nothing is read from or written to the cache, `publish()` and `flush_cache()` do
+nothing, and `DISPOSABLE_EMAIL_CACHE_STORE` is not checked.
 
 ### `DISPOSABLE_EMAIL_CACHE_STORE`
 
 The cache store that holds the list: PHP's `cache.store`. The default is the application's default
 store. A store that every process shares, such as Redis or the database, carries an update to all of
-them; see [Updating the list](updating-the-list.md).
+them; see [Updating the list](updating-the-list.md). A store that the application does not have stops
+it when it starts.
 
 ### `DISPOSABLE_EMAIL_CACHE_KEY`
 
-The cache key of the list: PHP's `cache.key`. Default: `disposable_email:domains`. The port keeps a
-second key, with `:stamp` appended, for the time of the last update.
+The cache key of the list: PHP's `cache.key`. Default: `disposable_email:domains`. It comes from this
+setting or from `with_config`, and is read when the application starts. The port keeps a second key,
+with `:stamp` appended, for the time of the last update.
 
 ## The port's own settings
 
@@ -80,13 +86,14 @@ setting.
 
 How long the cache keeps the list, in minutes. Default: a year. The framework's cache has no entry that
 never expires, like PHP's `forever`, so the list is stored for a year. When the entry expires, the
-service falls back to the storage file, and the next reload stores the list again.
+service falls back to the storage file, and a process whose list comes from the storage file stores
+the list again at its next reload.
 
 ### `DISPOSABLE_EMAIL_RELOAD_INTERVAL`
 
-How often a running application looks at the storage file and the cache for a newer list, in minutes.
-Default: `15`. `0` turns it off. The check reads the file's modification time and one small cache entry;
-it reads a list only when one of them changed.
+How often the server and the queue workers of a running application look at the storage file and the
+cache for a newer list, in minutes. Default: `15`. `0` turns it off. The check reads the file's
+modification time and one small cache entry; it reads a list only when one of them changed.
 
 ### `DISPOSABLE_EMAIL_FETCH_TIMEOUT`
 
@@ -95,12 +102,14 @@ The longest time one fetch may take, body included, in seconds. Default: `30`. Z
 ### `DISPOSABLE_EMAIL_FETCH_MAX_BYTES`
 
 The greatest size of a fetched list, in bytes. Default: 16 MiB. The same limit applies to the storage
-file. Zero is refused.
+file and to the merged list an update stores. Zero is refused.
 
 ### `DISPOSABLE_EMAIL_MIN_DOMAINS`
 
-The smallest list `disposable:update` accepts. A smaller one is refused and nothing is written.
-Default: `1`. Raise it when a source that returns a truncated list should not replace the stored one.
+The smallest list the service puts in effect, wherever it comes from: an update, the storage file, the
+cache, or a list set in code while the application runs. A smaller one is refused and nothing is
+written. Default: `1`, so an empty list is never loaded. Raise it when a source that returns a
+truncated list should not replace the stored one.
 
 ### `DISPOSABLE_EMAIL_MX_CACHE_TTL` and `DISPOSABLE_EMAIL_MX_CACHE_SIZE`
 
@@ -122,9 +131,14 @@ let provider = DisposableDomainsServiceProvider::new()
 
 - `fetcher` takes anything that implements `Fetcher`: PHP's `fetcher` setting. The default,
   `LaravelFetcher`, uses the framework's HTTP client, so its timeouts, proxies and certificates apply.
+  Errors never show the query of a source's URL, which may hold a token.
 - `mx_resolver` takes an `MxResolver`: PHP's `setMxResolver`. The default resolves with the system's
   DNS configuration.
-- `domains` starts from a list set in code instead of the storage file, the cache and the bundled list.
+- `domains` starts from a list set in code instead of the storage file and the bundled list, and the
+  cache is not read when the application starts. The list has no date, so the reload leaves it alone
+  until the command or `reload()` changes it.
+
+The three apply on their own: a resolver works with a list set in code too.
 
 The core crate's `Builder` has the same options and every setting above for an application without
 Laravel.
