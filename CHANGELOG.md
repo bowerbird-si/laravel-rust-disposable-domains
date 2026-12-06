@@ -31,7 +31,7 @@ versioning rules: while the version is `0.x`, a minor release may break, a patch
 
 Compared with the PHP package:
 
-- A quoted local part that holds an `@` (`"a@b"@yopmail.com`) no longer passes the rule.
+- An address whose quoted local part holds an `@` no longer passes the rule.
 - The Unicode spelling and a full-width spelling of a listed domain no longer pass the rule.
 - The whitelist always wins: over a listed parent domain, over a listed mail exchanger, and over a
   list that came from the cache.

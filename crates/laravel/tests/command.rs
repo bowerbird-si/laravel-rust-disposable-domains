@@ -147,24 +147,20 @@ async fn refuses_redirects_and_oversized_bodies() {
 }
 
 #[laravel::test]
-async fn a_failed_cache_write_is_reported_after_the_list_was_stored() {
+async fn an_unknown_cache_store_stops_the_application() {
     let scratch = Scratch::new();
     let source = scratch.file("list.json", r#"["fetched.example"]"#);
-    // A cache store nobody registered: every write fails.
-    let app = common::configure(&scratch, DisposableDomainsServiceProvider::new())
+    let error = common::configure(&scratch, DisposableDomainsServiceProvider::new())
         .with_envs([
             ("DISPOSABLE_EMAIL_SOURCES", source),
             ("DISPOSABLE_EMAIL_CACHE_STORE", "nowhere".to_owned()),
         ])
-        .create();
-
-    app.command("disposable:update")
+        .create()
+        .boot()
         .await
-        .assert_exit_code(1)
-        .assert_error_output_contains("the cache was not refreshed");
+        .expect_err("a store that does not exist must stop the application")
+        .to_string();
 
-    assert_eq!(
-        fs::read_to_string(scratch.storage()).unwrap(),
-        r#"["fetched.example"]"#
-    );
+    assert!(error.contains("DISPOSABLE_EMAIL_CACHE_STORE"), "{error}");
+    assert!(!scratch.storage().exists());
 }
