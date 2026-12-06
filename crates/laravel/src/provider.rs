@@ -116,7 +116,16 @@ impl ServiceProvider for DisposableDomainsServiceProvider {
     }
 
     async fn boot(&self, app: &Container) -> laravel::Result<()> {
-        check(app.config().section::<DisposableDomainsConfig>())
+        let section = app.config().section::<DisposableDomainsConfig>();
+        check(section)?;
+        if section.cache_enabled {
+            cache::repository(section).await.map_err(|error| {
+                laravel::Error::msg(format!(
+                    "DISPOSABLE_EMAIL_CACHE_STORE names a store the application does not have: {error}"
+                ))
+            })?;
+        }
+        Ok(())
     }
 }
 
