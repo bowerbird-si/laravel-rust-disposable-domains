@@ -16,6 +16,10 @@ use laravel_rust_disposable_domains_core::{FetchError, FetchFuture, FetchRequest
 /// - It bounds the whole request, body included, by [`FetchRequest::timeout`].
 /// - Its errors never show the query of a source's URL, which may hold a token.
 ///
+/// It runs inside a Laravel for Rust application, which supplies the HTTP client, on the Tokio
+/// runtime the application runs on; outside an application it panics, as the client does. File
+/// sources never reach it: the service reads them itself.
+///
 /// PHP also reads `http` URLs and PHP stream wrappers. For a source that needs another transport,
 /// write a [`Fetcher`] and give it to [`DisposableDomainsServiceProvider::fetcher`](crate::DisposableDomainsServiceProvider::fetcher).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
