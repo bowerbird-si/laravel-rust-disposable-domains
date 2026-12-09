@@ -6,6 +6,8 @@ versioning rules: while the version is `0.x`, a minor release may break, a patch
 
 ## [Unreleased]
 
+## [0.1.0] - 2026-12-09
+
 ### Added
 
 - A Rust port of propaganistas/laravel-disposable-email 3.0.1 for Laravel for Rust: every PHP ability
@@ -34,8 +36,10 @@ versioning rules: while the version is `0.x`, a minor release may break, a patch
 - Limits that hold wherever a list comes from, be it a source, the storage file, the cache or a call:
   no list is ever empty, each holds at least `DISPOSABLE_EMAIL_MIN_DOMAINS` domains and at most a
   million, and none is larger than `DISPOSABLE_EMAIL_FETCH_MAX_BYTES`. Only regular files are read.
-- Writers to the cache hold a lock and never replace a newer list; a publication that went wrong is
-  forgotten and repaired from the storage file.
+- Writers to the cache hold a lock and never replace a newer list; a publication that went wrong
+  is forgotten and repaired from the storage file, and one that cannot get the lock in time is
+  reported instead of silently skipped. `reload()` takes a newer cached list even when the
+  storage file cannot be read.
 - No error, log line or `Debug` output shows the credentials or the query of a source's URL.
 
 ### Fixed

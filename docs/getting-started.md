@@ -8,7 +8,7 @@ Add the crate:
 
 ```toml
 [dependencies]
-laravel-rust-disposable-domains = { git = "https://github.com/bowerbird-si/laravel-rust-disposable-domains" }
+laravel-rust-disposable-domains = "0.1"
 ```
 
 ## Register the provider
