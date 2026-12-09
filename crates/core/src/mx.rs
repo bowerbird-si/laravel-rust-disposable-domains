@@ -13,6 +13,11 @@ pub type MxFuture = Pin<Box<dyn Future<Output = Result<Vec<String>, MxLookupErro
 /// lookup itself failed; the service then logs it and carries on as if there were no records, as
 /// PHP does when `dns_get_record` returns `false`.
 ///
+/// A resolver bounds its own lookup, and never blocks the thread: the service does not time it
+/// out. [`HickoryMxResolver`](crate::HickoryMxResolver), with the `hickory` feature, gives up
+/// after [`DEFAULT_LOOKUP_TIMEOUT`](crate::DEFAULT_LOOKUP_TIMEOUT). An answer with more targets
+/// than a domain needs is checked and then not remembered.
+///
 /// ```
 /// use laravel_rust_disposable_domains_core::{MxFuture, MxResolver};
 ///

@@ -1,7 +1,10 @@
 use std::borrow::Cow;
 use std::collections::HashSet;
+use std::fmt;
 use std::sync::Arc;
 
+use serde::de::{DeserializeSeed, Error as _, SeqAccess, Visitor};
+use serde_json::error::Category;
 use serde_json::value::RawValue;
 
 use crate::domain::{normalize_borrowed, normalize_domain};
@@ -82,38 +85,23 @@ impl Domains {
     /// Parses a JSON array like [`Domains::parse_json`], and also returns how many strings were
     /// left out because they are not DNS names.
     ///
-    /// The array is read in two passes: the first only finds its elements, the second reads and
-    /// normalises each one. Nothing is reserved for an element count the data claims.
+    /// The array is read one element at a time, and the reader stops at the entry limit: nothing
+    /// is reserved for an element count the data claims, and no element is copied before it is
+    /// known to be a domain name.
     pub fn parse_json_counting(bytes: &[u8]) -> Result<(Self, usize), ParseError> {
-        let items: Vec<&RawValue> = serde_json::from_slice(bytes).map_err(|error| {
-            if error.classify() == serde_json::error::Category::Data {
-                ParseError::NotAnArray
-            } else {
-                ParseError::Json(error)
-            }
-        })?;
-        if items.len() > MAX_ENTRIES {
-            return Err(ParseError::TooManyEntries);
+        let mut elements = Elements::default();
+        let mut decoder = serde_json::Deserializer::from_slice(bytes);
+        if let Err(error) = ElementsSeed(&mut elements).deserialize(&mut decoder) {
+            return Err(elements.failure.unwrap_or_else(|| {
+                if error.classify() == Category::Data {
+                    ParseError::NotAnArray
+                } else {
+                    ParseError::Json(error)
+                }
+            }));
         }
-        let mut set = HashSet::new();
-        let mut invalid = 0;
-        for (index, item) in items.iter().enumerate() {
-            let text: String =
-                serde_json::from_str(item.get()).map_err(|_| ParseError::NotAString { index })?;
-            match normalize_borrowed(&text) {
-                Some(Cow::Borrowed(name)) if name.len() == text.len() => {
-                    set.insert(text.into_boxed_str());
-                }
-                Some(Cow::Borrowed(name)) => {
-                    set.insert(name.into());
-                }
-                Some(Cow::Owned(name)) => {
-                    set.insert(name.into_boxed_str());
-                }
-                None => invalid += 1,
-            }
-        }
-        Self::finish(set, invalid)
+        decoder.end()?;
+        Self::finish(elements.set, elements.invalid)
     }
 
     /// Parses newline-separated domain names, the format of the bundled list: one name per line,
@@ -191,8 +179,90 @@ impl Domains {
         json
     }
 
+    /// The length of the list as [`Domains::to_json`] writes it, in bytes, without building it.
+    pub(crate) fn json_len(&self) -> usize {
+        // Two brackets, and for every name its quotes and a comma, except after the last.
+        match self
+            .0
+            .iter()
+            .map(|domain| domain.len() + 3)
+            .reduce(usize::saturating_add)
+        {
+            Some(bytes) => 2 + bytes.saturating_sub(1),
+            None => 2,
+        }
+    }
+
     pub(crate) fn from_set(set: HashSet<Box<str>>) -> Self {
         Self(Arc::new(set))
+    }
+}
+
+/// The set as it is filled from an array, and the first reason the array could not be read.
+#[derive(Default)]
+struct Elements {
+    set: HashSet<Box<str>>,
+    invalid: usize,
+    /// How many elements were read, whatever they held: the position of the next one.
+    read: usize,
+    failure: Option<ParseError>,
+}
+
+/// Reads a JSON array of domain names into [`Elements`], one borrowed element at a time.
+struct ElementsSeed<'a>(&'a mut Elements);
+
+impl<'de> DeserializeSeed<'de> for ElementsSeed<'_> {
+    type Value = ();
+
+    fn deserialize<D: serde::Deserializer<'de>>(self, deserializer: D) -> Result<(), D::Error> {
+        deserializer.deserialize_seq(self)
+    }
+}
+
+impl<'de> Visitor<'de> for ElementsSeed<'_> {
+    type Value = ();
+
+    fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("a JSON array of domain names")
+    }
+
+    fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<(), A::Error> {
+        loop {
+            // The position of the element that comes next.
+            let index = self.0.read;
+            self.0.read += 1;
+            match seq.next_element::<&'de RawValue>() {
+                Ok(Some(_)) if index == MAX_ENTRIES => {
+                    self.0.failure = Some(ParseError::TooManyEntries);
+                    return Err(A::Error::custom("too many entries"));
+                }
+                // The element is valid JSON, so reading it as a string only fails when it is not
+                // one.
+                Ok(Some(raw)) => match serde_json::from_str::<&'de str>(raw.get()) {
+                    Ok(text) => match normalize_borrowed(text) {
+                        Some(Cow::Borrowed(name)) => {
+                            self.0.set.insert(name.into());
+                        }
+                        Some(Cow::Owned(name)) => {
+                            self.0.set.insert(name.into_boxed_str());
+                        }
+                        None => self.0.invalid += 1,
+                    },
+                    Err(_) => {
+                        self.0.failure = Some(ParseError::NotAString { index });
+                        return Err(A::Error::custom("not a string"));
+                    }
+                },
+                Ok(None) => return Ok(()),
+                // The data is not valid JSON from here on. The reason is kept, because the error
+                // this visitor returns has a type of its own.
+                Err(error) => {
+                    let reason = <serde_json::Error as serde::de::Error>::custom(error.to_string());
+                    self.0.failure = Some(ParseError::Json(reason));
+                    return Err(error);
+                }
+            }
+        }
     }
 }
 
@@ -300,6 +370,24 @@ mod tests {
         empty.extend(["d.example"]);
         assert_eq!(empty, Domains::new(["d.example"]));
         assert!(Domains::default().is_empty());
+    }
+
+    #[test]
+    fn stops_at_the_entry_limit() {
+        let list = format!("[{}]", vec!["\"a\""; MAX_ENTRIES].join(","));
+        assert_eq!(Domains::parse_json(list.as_bytes()).unwrap().len(), 1);
+        let one_more = format!("[{}]", vec!["\"a\""; MAX_ENTRIES + 1].join(","));
+        assert!(matches!(
+            Domains::parse_json(one_more.as_bytes()),
+            Err(ParseError::TooManyEntries)
+        ));
+    }
+
+    #[test]
+    fn knows_the_length_of_its_json() {
+        let domains = Domains::new(["b.example", "a.example"]);
+        assert_eq!(domains.json_len(), domains.to_json().len());
+        assert_eq!(Domains::default().json_len(), 2);
     }
 
     #[test]

@@ -61,6 +61,10 @@
 //!   newer than the list in effect. A list that is too small
 //!   ([`Builder::min_domains`](Builder::min_domains)), or that is dated further ahead of the
 //!   clock than a day, is refused.
+//! - A list is never empty, never more than [`MAX_ENTRIES`] names, and a fetched one never larger
+//!   than the size limit ([`Builder::fetch_limits`](Builder::fetch_limits)), whichever way it
+//!   comes in: a source, the storage file, or the cache. A domain is not read as a name when its
+//!   input is over [`MAX_DOMAIN_INPUT`] bytes.
 
 #![forbid(unsafe_code)]
 #![deny(missing_docs)]
@@ -79,7 +83,7 @@ mod storage;
 pub mod bundled;
 pub mod testing;
 
-pub use domain::{email_domain, normalize_domain};
+pub use domain::{MAX_DOMAIN_INPUT, email_domain, normalize_domain};
 pub use fetch::{FetchError, FetchFuture, FetchRequest, Fetcher};
 #[cfg(feature = "hickory")]
 pub use hickory::{DEFAULT_LOOKUP_TIMEOUT, HickoryMxResolver};

@@ -154,17 +154,21 @@ fn the_whitelist_wins_over_the_blacklist() {
 struct CountingResolver {
     calls: Arc<AtomicUsize>,
     fail: Arc<AtomicBool>,
-    targets: Vec<&'static str>,
+    targets: Vec<String>,
 }
 
 impl CountingResolver {
-    fn new(targets: &[&'static str]) -> (Self, Arc<AtomicUsize>) {
+    fn new(targets: &[&str]) -> (Self, Arc<AtomicUsize>) {
+        Self::owned(targets.iter().map(|target| (*target).to_owned()).collect())
+    }
+
+    fn owned(targets: Vec<String>) -> (Self, Arc<AtomicUsize>) {
         let calls = Arc::new(AtomicUsize::new(0));
         (
             Self {
                 calls: Arc::clone(&calls),
                 fail: Arc::new(AtomicBool::new(false)),
-                targets: targets.to_vec(),
+                targets,
             },
             calls,
         )
@@ -187,7 +191,7 @@ impl MxResolver for CountingResolver {
             if fail.load(Ordering::SeqCst) {
                 return Err(MxLookupError::new(std::io::Error::other("DNS is down")));
             }
-            Ok(targets.iter().map(|target| (*target).to_owned()).collect())
+            Ok(targets.clone())
         })
     }
 }
@@ -281,7 +285,7 @@ async fn a_failed_lookup_adds_no_exchanger_and_is_not_remembered() {
         .mx_resolver(CountingResolver {
             calls: Arc::clone(&calls),
             fail: Arc::clone(&dns_is_down),
-            targets: vec!["mx.yopmail.com"],
+            targets: vec!["mx.yopmail.com".to_owned()],
         })
         .build()
         .unwrap();
@@ -684,17 +688,25 @@ fn a_list_dated_far_ahead_of_the_clock_is_refused_unless_it_is_loaded_explicitly
     let ahead_of_a_wrong_clock = builder_at(&storage).clock(|| NOW).build().unwrap();
     assert_eq!(ahead_of_a_wrong_clock.list_source(), ListSource::Bundled);
 
-    // `reload`, `save` and `replace` are explicit: they take the list whatever its date.
-    assert_eq!(disposable.reload().unwrap(), ListSource::Storage(storage.clone()));
-    assert!(disposable.is_disposable("example@changed.example"));
+    // `reload` takes the file whatever its age, but not a date that far ahead: the list in
+    // effect stays.
+    assert!(matches!(
+        disposable.reload(),
+        Err(StorageError::DatedAhead { updated_at, .. }) if updated_at == ahead + 1000
+    ));
+    assert_eq!(disposable.list_source(), ListSource::Storage(storage.clone()));
+    assert!(!disposable.is_disposable("example@changed.example"));
+
+    // `save` and `replace` are the caller's decision: they take the list whatever its date.
     disposable.save(list(&["saved.example"], ahead)).unwrap();
+    assert!(disposable.is_disposable("example@saved.example"));
     disposable.replace(list(&["replaced.example"], ahead)).unwrap();
 
-    // Without a clock, no date is checked.
-    assert_eq!(
-        builder_at(&storage).build().unwrap().list_source(),
-        ListSource::Storage(storage.clone())
-    );
+    // Without a clock, no date is checked, at the start or on a reload.
+    let no_clock = builder_at(&storage).build().unwrap();
+    assert_eq!(no_clock.list_source(), ListSource::Storage(storage.clone()));
+    assert!(no_clock.is_disposable("example@saved.example"));
+    assert_eq!(no_clock.reload().unwrap(), ListSource::Storage(storage.clone()));
 }
 
 #[test]
@@ -1148,4 +1160,131 @@ fn every_spelling_of_a_sample_of_the_bundled_list_is_disposable() {
         }
     }
     assert!(checked >= 10_000, "{checked}");
+}
+
+#[test]
+fn no_list_is_ever_empty_however_the_service_is_built() {
+    // The quick start has the builder's limits: an empty list cannot switch its matching off.
+    let quick_start = DisposableDomains::bundled();
+    let empty = ListSnapshot::new(Domains::default(), None, ListSource::Custom);
+    assert_eq!(
+        quick_start.replace(empty.clone()),
+        Err(ListError::TooFew { count: 0, min: 1 })
+    );
+    assert_eq!(
+        quick_start.adopt(ListSnapshot::new(
+            Domains::default(),
+            Some(i64::MAX),
+            ListSource::Cache
+        )),
+        Err(ListError::TooFew { count: 0, min: 1 })
+    );
+    assert!(quick_start.is_disposable("example@yopmail.com"));
+
+    // A minimum of zero counts as one, and every way in is guarded.
+    let disposable = DisposableDomains::builder()
+        .without_mx()
+        .domains(Domains::new(LIST))
+        .min_domains(0)
+        .build()
+        .unwrap();
+    assert_eq!(
+        disposable.replace(empty.clone()),
+        Err(ListError::TooFew { count: 0, min: 1 })
+    );
+    assert_eq!(
+        disposable.check_list(&Domains::default()),
+        Err(ListError::TooFew { count: 0, min: 1 })
+    );
+    assert!(disposable.check_list(&Domains::new(LIST)).is_ok());
+
+    // A list with more names than the service reads is refused too, and so is one too large to
+    // store, before anything is serialised.
+    let small = DisposableDomains::builder()
+        .without_mx()
+        .fetch_limits(100, Duration::from_secs(1))
+        .build()
+        .unwrap();
+    assert_eq!(
+        small.check_list(&Domains::new((0..10).map(|i| format!("name{i:02}.example")))),
+        Err(ListError::TooLarge { limit: 100 })
+    );
+    assert!(small.check_list(&Domains::new(["a.example"])).is_ok());
+}
+
+#[tokio::test]
+async fn a_merge_with_more_names_than_the_service_reads_is_refused() {
+    let scratch = Scratch::new("too-many");
+    let storage = scratch.storage();
+    // Each source fits the byte limit on its own; together they hold more names than are read.
+    for (name, from) in [("a.json", 0), ("b.json", 600_000)] {
+        let path = scratch.file(name);
+        let mut text = String::from("[");
+        for i in from..from + 600_000 {
+            if i > from {
+                text.push(',');
+            }
+            text.push_str(&format!("\"n{i}.x\""));
+        }
+        text.push(']');
+        std::fs::write(path, text).unwrap();
+    }
+    let files = sources(&[
+        &scratch.file("a.json").display().to_string(),
+        &scratch.file("b.json").display().to_string(),
+    ]);
+    let disposable = builder_at(&storage).build().unwrap();
+
+    let error = disposable
+        .update(&StaticFetcher::new("[]"), &files, NEWER)
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(error, UpdateError::TooMany { limit: 1_000_000 }),
+        "{error}"
+    );
+    assert!(!storage.exists());
+    assert_eq!(disposable.list_source(), ListSource::Bundled);
+}
+
+#[tokio::test]
+async fn a_stored_list_keeps_its_date_on_disk() {
+    let scratch = Scratch::new("date-on-disk");
+    let storage = scratch.storage();
+    let disposable = builder_at(&storage).build().unwrap();
+    let url = Source::parse("https://example.com/list.json").unwrap();
+    let fetched = disposable
+        .fetch_sources(
+            &StaticFetcher::new(r#"["fresh.example"]"#),
+            std::slice::from_ref(&url),
+        )
+        .await
+        .unwrap();
+    let date = bundled::UPDATED_AT + 3_600_000;
+    disposable.commit_update(&fetched, date).unwrap();
+
+    // A process that starts later, or looks at the file, dates the list as the update did.
+    let later = builder_at(&storage).build().unwrap();
+    assert_eq!(later.list_source(), ListSource::Storage(storage.clone()));
+    assert_eq!(later.updated_at(), Some(date));
+    assert!(!later.refresh().unwrap());
+}
+
+#[tokio::test]
+async fn an_answer_with_more_exchangers_than_a_domain_needs_is_not_remembered() {
+    let names: Vec<String> = (0..101).map(|i| format!("mx{i}.example")).collect();
+    let (resolver, calls) = CountingResolver::owned(names.clone());
+    let disposable = resolver.build(&LIST);
+    for _ in 0..2 {
+        assert!(!disposable.is_disposable_with_mx("a@front.example").await.unwrap());
+    }
+    // Checked both times, remembered neither.
+    assert_eq!(calls.load(Ordering::SeqCst), 2);
+
+    let (resolver, calls) = CountingResolver::owned(names[..100].to_vec());
+    let disposable = resolver.build(&LIST);
+    for _ in 0..2 {
+        assert!(!disposable.is_disposable_with_mx("b@front.example").await.unwrap());
+    }
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
 }

@@ -2,8 +2,9 @@ use std::borrow::Cow;
 
 use idna::domain_to_ascii;
 
-/// The longest input that is looked at. Longer input is not a name, whatever IDNA would make of it.
-const MAX_INPUT: usize = 4096;
+/// The longest input that is read as a domain, in bytes: 4 KiB. Longer input is not a name, whatever
+/// IDNA would make of it, so a caller can refuse it before any IDNA work.
+pub const MAX_DOMAIN_INPUT: usize = 4096;
 const MAX_DOMAIN: usize = 253;
 const MAX_LABEL: usize = 63;
 
@@ -51,7 +52,7 @@ pub fn normalize_domain(input: &str) -> Option<String> {
 
 /// [`normalize_domain`] for the matching path: a name that is already normalised is borrowed.
 pub(crate) fn normalize_borrowed(input: &str) -> Option<Cow<'_, str>> {
-    if input.is_empty() || input.len() > MAX_INPUT {
+    if input.is_empty() || input.len() > MAX_DOMAIN_INPUT {
         return None;
     }
     if input.is_ascii() {
@@ -85,8 +86,9 @@ fn dns_name(name: &str) -> Option<&str> {
     if name.bytes().any(|byte| !is_domain_byte(byte)) || name.len() > MAX_DOMAIN + 1 {
         return None;
     }
+    // One final root dot is not part of the name; the limit is on the name without it.
     let name = name.strip_suffix('.').unwrap_or(name);
-    if name.is_empty() {
+    if name.is_empty() || name.len() > MAX_DOMAIN {
         return None;
     }
     name.split('.').all(valid_label).then_some(name)
@@ -208,6 +210,14 @@ mod tests {
         let name = format!("{}.com", labels.join("."));
         assert_eq!(name.len(), 253);
         assert_eq!(normalized(&name).as_deref(), Some(name.as_str()));
+    }
+
+    #[test]
+    fn refuses_a_name_of_254_octets_with_or_without_a_root_dot() {
+        let name = format!("aa.{}.com", ["a"; 124].join("."));
+        assert_eq!(name.len(), 254);
+        assert_eq!(normalized(&name), None);
+        assert_eq!(normalized(&format!("{name}.")), None);
     }
 
     #[test]

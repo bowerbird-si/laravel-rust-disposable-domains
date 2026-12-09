@@ -88,3 +88,23 @@ fn with_no_list_loaded_any_list_the_service_accepts_is_adopted() {
     assert!(!disposable.adopt(other).unwrap());
     assert!(!disposable.is_disposable("example@other.example"));
 }
+
+#[test]
+fn a_storage_path_that_cannot_be_a_file_is_an_error() {
+    let scratch = Scratch::new();
+    // A directory where the storage file should be, away from the path the other tests use.
+    let storage = scratch.0.with_file_name("a-directory/disposable_domains.json");
+    std::fs::create_dir_all(&storage).unwrap();
+
+    // A directory where the storage file should be is not "no file": without the bundled list
+    // the service does not start, rather than start with nothing blocked.
+    let error = DisposableDomains::builder()
+        .without_mx()
+        .storage(storage)
+        .build()
+        .unwrap_err();
+    assert!(
+        matches!(&error, BuildError::Storage(StorageError::Read { source, .. }) if source.kind() == std::io::ErrorKind::InvalidInput),
+        "{error}"
+    );
+}
