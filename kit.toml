@@ -2,8 +2,8 @@
 # `kit upgrade` updates [kit]; the rest is yours. Reference: the kit's README.
 
 [kit]
-version = "0.2.6"
-commit = "1f7f588764c914e6abf4422ffcd0aca848cf0b9d"
+version = "0.3.15"
+commit = "da328b9971d74365c58e68d57d2918d750ba0f5a"
 
 [package]
 name = "laravel-rust-disposable-domains"
@@ -35,3 +35,19 @@ run_examples = []               # examples to run, not just build
 [oss_check]
 # Addresses the documentation uses; `yopmail.com` is on the bundled list and `gmail.com` is not.
 allow_emails = ["someone@yopmail.com", "someone@gmail.com"]
+
+[[readme.related]]
+package = "laravel-rust-phone"
+why = "combine disposable email checks with phone validation on signup"
+
+[[readme.related]]
+package = "laravel-rust-credit-card"
+why = "pair email-domain hygiene with card validation at checkout"
+
+[[readme.related]]
+package = "laravel-rust-captcha"
+why = "self-hosted image captcha challenges alongside email filtering"
+
+[[readme.related]]
+package = "laravel-rust-turnstile"
+why = "hosted Cloudflare Turnstile checks alongside email filtering"

@@ -4,7 +4,7 @@ Disposable email domain validation for Laravel for Rust: the `Indisposable` rule
 list that ships with the package and that `disposable:update` refreshes, with a whitelist, a blacklist
 and optional MX inspection. A Rust port of propaganistas/laravel-disposable-email.
 
-This package follows the bowerbird-si [package standards](https://github.com/bowerbird-si/package-kit/blob/1f7f588764c914e6abf4422ffcd0aca848cf0b9d/STANDARDS.md)
+This package follows the bowerbird-si [package standards](https://github.com/bowerbird-si/package-kit/blob/da328b9971d74365c58e68d57d2918d750ba0f5a/STANDARDS.md)
 at the kit commit pinned in `kit.toml`. The skills in `.agents/skills/` teach the workflows; read the
 matching one before you start:
 
