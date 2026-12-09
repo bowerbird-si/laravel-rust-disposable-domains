@@ -3,7 +3,9 @@
 
 use laravel::validation::{Field, Message, Rule, RuleError, ValidationRule};
 
-use laravel_rust_disposable_domains_core::{DisposableDomains, email_domain, normalize_domain};
+use laravel_rust_disposable_domains_core::{
+    DisposableDomains, MAX_DOMAIN_INPUT, email_domain, normalize_domain,
+};
 
 /// Rejects an email address on a disposable email service. PHP's `Indisposable` rule object, the
 /// `indisposable` string rule, and `indisposable:mx` for [`Indisposable::with_mx`].
@@ -98,6 +100,13 @@ impl From<Indisposable> for Rule {
 
 impl ValidationRule for Indisposable {
     async fn validate(&self, field: &Field<'_>) -> Result<(), RuleError> {
+        // A value too long to hold a name the service can read is no email address, and is
+        // refused before the framework reads its domain: an address is at most 64 characters, an
+        // `@`, and the domain.
+        let text = field.value.and_then(|value| value.as_str());
+        if text.is_some_and(|value| value.len() > MAX_DOMAIN_INPUT + 65) {
+            return Err(field.reject(Message::rule("email")));
+        }
         // PHP runs Laravel's `email` rule first and shows its message.
         Rule::email().validate(field).await?;
         let Some(value) = field.value.and_then(|value| value.as_str()) else {

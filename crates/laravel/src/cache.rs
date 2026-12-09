@@ -2,11 +2,20 @@
 //! first and stores it `forever`; the framework's cache needs an expiry, so the cache holds the
 //! list with the time it was updated, and the newest of the storage file, the cache and the
 //! bundled list is the one in effect.
+//!
+//! The cache holds two keys: the list, and next to it a small stamp with the list's date, so that
+//! a running application can tell whether there is a newer list without reading the whole list.
+//! A writer holds a lock while it writes both keys, so that no reader meets one list with the
+//! other's stamp. A reader that meets an invalid publication forgets it, but only while it still
+//! looks the same.
+
+use std::time::Duration;
 
 use laravel::cache::Repository;
 use laravel::time::ExactDuration;
 use laravel_rust_disposable_domains_core::{Domains, MAX_ENTRIES};
 use serde::{Deserialize, Serialize};
+use serde_json::value::RawValue;
 
 use crate::config::DisposableDomainsConfig;
 
@@ -27,19 +36,36 @@ pub(crate) struct Stamp {
     pub count: usize,
 }
 
-impl Published {
-    /// Reads a cached value. A bare list of domains, as PHP's cache holds, has no date. Anything
-    /// else is not a list: an empty list, a list that is too long to be one, a value that is not
-    /// a list of strings, or a date that is not a number.
-    fn from_value(value: &serde_json::Value) -> Option<Self> {
-        let domains = domain_list(value.get("domains").unwrap_or(value), MAX_ENTRIES)?;
-        let updated_at = match value.get("updated_at") {
-            None | Some(serde_json::Value::Null) => None,
-            Some(date) => Some(date.as_i64()?),
-        };
-        Some(Self { updated_at, domains })
-    }
+/// The port's own value: `{"updated_at": 1_796_105_642_000, "domains": ["a.example", ..]}`.
+#[derive(Deserialize)]
+struct Dated<'a> {
+    updated_at: Option<i64>,
+    #[serde(borrow)]
+    domains: &'a RawValue,
+}
 
+impl Published {
+    /// The list in a cached value, when it is one: a bare array of domain names, as PHP's cache
+    /// holds, or the port's own value. The array is read the way the core reads every list, one
+    /// element at a time: nothing is copied before it is known to be a domain name, a string
+    /// that is not a DNS name is left out, and a list with more elements than the service reads
+    /// is not a list.
+    fn in_value(raw: &str) -> Option<Self> {
+        let raw = raw.trim_start();
+        let (updated_at, array) = if raw.starts_with('[') {
+            (None, raw)
+        } else if raw.starts_with('{') {
+            let dated: Dated = serde_json::from_str(raw).ok()?;
+            (dated.updated_at, dated.domains.get())
+        } else {
+            return None;
+        };
+        let (domains, _) = Domains::parse_json_counting(array.as_bytes()).ok()?;
+        Some(Self {
+            updated_at,
+            domains: domains.iter().map(str::to_owned).collect(),
+        })
+    }
     pub(crate) fn list(&self) -> Domains {
         Domains::new(self.domains.iter().map(String::as_str))
     }
@@ -50,21 +76,67 @@ impl Published {
     }
 }
 
-/// The strings of a JSON array with 1 to `max` elements.
-fn domain_list(value: &serde_json::Value, max: usize) -> Option<Vec<String>> {
-    let domains = value.as_array()?;
-    if domains.is_empty() || domains.len() > max {
-        return None;
+/// Whether a key holds a value, and when it does whether the value is what it should be.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Maybe<T> {
+    /// There is no value.
+    Missing,
+    /// There is a value, but not one of the expected kind.
+    Invalid,
+    /// The value.
+    There(T),
+}
+
+/// What a reader saw of a publication it found invalid, so that the publication is forgotten
+/// only while it still looks the same.
+#[derive(Debug, Clone)]
+pub(crate) struct Seen {
+    /// The stamp as it was read.
+    pub stamp: StampSeen,
+    /// The list as it was read.
+    pub list: ListSeen,
+}
+
+/// The stamp as a reader saw it.
+#[derive(Debug, Clone)]
+pub(crate) enum StampSeen {
+    /// The reader did not look at the stamp.
+    NotLooked,
+    /// The stamp's date.
+    Dated(i64),
+}
+
+/// The list as a reader saw it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ListSeen {
+    /// There is no list, or the value is not a list.
+    NotAList,
+    /// A list with this date (`None` for a list without a date).
+    Dated(Option<i64>),
+}
+
+impl Seen {
+    /// A publication whose list is missing or is not a list.
+    pub(crate) fn not_a_list() -> Self {
+        Self {
+            stamp: StampSeen::NotLooked,
+            list: ListSeen::NotAList,
+        }
     }
-    domains
-        .iter()
-        .map(|domain| domain.as_str().map(str::to_owned))
-        .collect()
 }
 
 fn stamp_key(config: &DisposableDomainsConfig) -> String {
     format!("{}:stamp", config.cache_key)
 }
+
+fn lock_key(config: &DisposableDomainsConfig) -> String {
+    format!("{}:lock", config.cache_key)
+}
+
+/// How long a publication lock lasts, in case the process that took it stops before releasing it.
+const LOCK_TTL: Duration = Duration::from_secs(30);
+/// How often a writer that waits for the lock looks again.
+const LOCK_ATTEMPT: Duration = Duration::from_millis(50);
 
 /// The cache store of the configuration: the default store unless `cache.store` names another.
 pub(crate) async fn repository(config: &DisposableDomainsConfig) -> laravel::Result<Repository> {
@@ -75,41 +147,180 @@ pub(crate) async fn repository(config: &DisposableDomainsConfig) -> laravel::Res
     }
 }
 
-/// The list in the cache, or `None` when there is none. A value that is not a list is forgotten.
+/// The value under `key` as JSON text, or `None` when there is none. A value that is not JSON
+/// counts as none.
+async fn raw(repository: &Repository, key: &str) -> laravel::Result<Option<Box<RawValue>>> {
+    match repository.get::<Box<RawValue>>(key).await {
+        Ok(raw) => Ok(raw),
+        Err(error) if error.to_string().contains("can't be read") => Ok(None),
+        Err(error) => Err(error),
+    }
+}
+
+/// Reads the list, or `None` when there is none or the value is not a list. A value larger than
+/// `max_bytes` is not read as a list.
 pub(crate) async fn read(
     repository: &Repository,
     config: &DisposableDomainsConfig,
 ) -> laravel::Result<Option<Published>> {
-    let Some(value) = repository.get::<serde_json::Value>(&config.cache_key).await? else {
+    let Some(raw) = raw(repository, &config.cache_key).await? else {
         return Ok(None);
     };
-    match Published::from_value(&value) {
-        Some(published) => Ok(Some(published)),
-        None => {
-            tracing::warn!(key = %config.cache_key, "the cached disposable domain list is not a list; forgetting it");
-            forget(repository, config).await?;
-            Ok(None)
-        }
-    }
+    let text = raw.get();
+    Ok((text.len() <= config.fetch_max_bytes)
+        .then(|| Published::in_value(text))
+        .flatten())
 }
 
-/// Reads the stamp, without the list.
+/// Reads the stamp. A value that is not a stamp is [`Maybe::Invalid`], not an error: a reader
+/// treats it as a publication that went wrong.
 pub(crate) async fn stamp(
     repository: &Repository,
     config: &DisposableDomainsConfig,
-) -> laravel::Result<Option<Stamp>> {
-    repository.get::<Stamp>(&stamp_key(config)).await
+) -> laravel::Result<Maybe<Stamp>> {
+    let Some(raw) = raw(repository, &stamp_key(config)).await? else {
+        return Ok(Maybe::Missing);
+    };
+    Ok(match serde_json::from_str::<Stamp>(raw.get()) {
+        Ok(stamp) if stamp.updated_at >= 0 && stamp.count <= MAX_ENTRIES => Maybe::There(stamp),
+        _ => Maybe::Invalid,
+    })
 }
 
-/// Stores the list and its stamp for [`DisposableDomainsConfig::cache_ttl`]. The list goes first,
-/// so a reader that sees the stamp finds the list.
-pub(crate) async fn write(
+/// Runs `work` under the publication lock of the cache key, so that two writers never interleave
+/// one list with the other's stamp. Returns `None` when another process holds the lock for longer
+/// than `wait`. A store without locks cannot keep writers apart: the work runs without one.
+async fn under_lock<T>(
+    repository: &Repository,
+    config: &DisposableDomainsConfig,
+    wait: Duration,
+    work: impl Future<Output = laravel::Result<T>>,
+) -> laravel::Result<Option<T>> {
+    let lock = repository.lock(&lock_key(config), ExactDuration::from(LOCK_TTL));
+    let deadline = tokio::time::Instant::now() + wait;
+    loop {
+        match lock.acquire().await {
+            Ok(true) => break,
+            // Someone else is writing: the next look does the work.
+            Ok(false) if tokio::time::Instant::now() >= deadline => return Ok(None),
+            Ok(false) => tokio::time::sleep(LOCK_ATTEMPT).await,
+            Err(error) if error.to_string().contains("support locks") => return Ok(Some(work.await?)),
+            Err(error) => return Err(error),
+        }
+    }
+    let result = work.await;
+    // The lock is released whatever the work found.
+    lock.release().await?;
+    Ok(Some(result?))
+}
+
+/// Puts `published` in the cache when the cache holds no list that is as new, for
+/// [`DisposableDomainsConfig::cache_ttl`]. The list goes first, then its stamp, so a reader that
+/// sees the stamp finds the list. Returns whether the list was written: `false` when the cache
+/// already holds a list that is as new (a stamp that list lost is put back), and when another
+/// process holds the lock for longer than `wait`.
+pub(crate) async fn publish_if_newer(
+    repository: &Repository,
+    config: &DisposableDomainsConfig,
+    published: &Published,
+    wait: Duration,
+) -> laravel::Result<bool> {
+    let written = under_lock(repository, config, wait, async {
+        // Without a stamp, the list itself says what the cache holds.
+        let (cached, unstamped) = match stamp(repository, config).await? {
+            Maybe::There(stamp) => (Some(stamp.updated_at), None),
+            _ => match read(repository, config).await? {
+                Some(cached) => (Some(cached.stamp_date()), Some(cached)),
+                None => (None, None),
+            },
+        };
+        if cached.is_some_and(|date| date >= published.stamp_date()) {
+            // Nothing older than what is there is written; the list that is there gets its stamp back.
+            if let Some(cached) = unstamped {
+                put_stamp(repository, config, &cached).await?;
+            }
+            return Ok(false);
+        }
+        write(repository, config, published).await?;
+        Ok(true)
+    })
+    .await?;
+    Ok(written.unwrap_or(false))
+}
+
+/// Forgets the list and its stamp when the publication still looks as the reader saw it. Returns
+/// whether anything was forgotten.
+pub(crate) async fn forget(
+    repository: &Repository,
+    config: &DisposableDomainsConfig,
+    seen: &Seen,
+) -> laravel::Result<bool> {
+    let forgotten = under_lock(repository, config, Duration::ZERO, async {
+        match (&seen.stamp, raw(repository, &stamp_key(config)).await?) {
+            (StampSeen::NotLooked, _) => {}
+            (StampSeen::Dated(date), Some(raw)) => match serde_json::from_str::<Stamp>(raw.get()) {
+                Ok(stamp) if stamp.updated_at == *date => {}
+                _ => return Ok(false),
+            },
+            _ => return Ok(false),
+        }
+        let list = read(repository, config).await?;
+        let same = match (seen.list, list) {
+            (ListSeen::NotAList, None) => true,
+            (ListSeen::Dated(date), Some(list)) if list.updated_at == date => true,
+            _ => false,
+        };
+        if !same {
+            return Ok(false);
+        }
+        forget_both(repository, config).await?;
+        Ok(true)
+    })
+    .await?;
+    Ok(forgotten.unwrap_or(false))
+}
+
+/// Forgets the list and its stamp. PHP's `DisposableDomains::flushCache`.
+pub(crate) async fn forget_both(
+    repository: &Repository,
+    config: &DisposableDomainsConfig,
+) -> laravel::Result<()> {
+    repository.forget(&config.cache_key).await?;
+    repository.forget(&stamp_key(config)).await?;
+    Ok(())
+}
+
+/// Forgets the stamp and leaves the list, for a stamp that is not a stamp. The next look judges
+/// the list on its own date.
+pub(crate) async fn forget_stamp(
+    repository: &Repository,
+    config: &DisposableDomainsConfig,
+) -> laravel::Result<()> {
+    repository.forget(&stamp_key(config)).await?;
+    Ok(())
+}
+
+/// Stores the list and its stamp.
+async fn write(
     repository: &Repository,
     config: &DisposableDomainsConfig,
     published: &Published,
 ) -> laravel::Result<()> {
-    let ttl = ExactDuration::from(config.cache_ttl);
-    repository.put(&config.cache_key, published, ttl).await?;
+    repository
+        .put(
+            &config.cache_key,
+            published,
+            ExactDuration::from(config.cache_ttl),
+        )
+        .await?;
+    put_stamp(repository, config, published).await
+}
+
+async fn put_stamp(
+    repository: &Repository,
+    config: &DisposableDomainsConfig,
+    published: &Published,
+) -> laravel::Result<()> {
     repository
         .put(
             &stamp_key(config),
@@ -117,44 +328,9 @@ pub(crate) async fn write(
                 updated_at: published.stamp_date(),
                 count: published.domains.len(),
             },
-            ttl,
+            ExactDuration::from(config.cache_ttl),
         )
         .await
-}
-
-/// Stores the list and its stamp when the cache holds no list that is as new: what a process does
-/// whose list came from the storage file after the cache lost or missed it. The stamp is read
-/// again right before the write, so a list that another process published meanwhile is not
-/// overwritten; only a publication that lands between that read and the write can be.
-pub(crate) async fn repair(
-    repository: &Repository,
-    config: &DisposableDomainsConfig,
-    published: &Published,
-) -> laravel::Result<bool> {
-    if let Some(stamp) = stamp(repository, config).await?
-        && stamp.updated_at >= published.stamp_date()
-    {
-        return Ok(false);
-    }
-    write(repository, config, published).await?;
-    Ok(true)
-}
-
-/// Forgets the list and its stamp. PHP's `DisposableDomains::flushCache`.
-pub(crate) async fn forget(repository: &Repository, config: &DisposableDomainsConfig) -> laravel::Result<()> {
-    repository.forget(&config.cache_key).await?;
-    repository.forget(&stamp_key(config)).await?;
-    Ok(())
-}
-
-/// Forgets the stamp and leaves the list, for a stamp that promises a list the cache does not
-/// hold. The next tick judges the cache again.
-pub(crate) async fn forget_stamp(
-    repository: &Repository,
-    config: &DisposableDomainsConfig,
-) -> laravel::Result<()> {
-    repository.forget(&stamp_key(config)).await?;
-    Ok(())
 }
 
 /// The list in effect as a cached value.
@@ -170,32 +346,43 @@ mod tests {
     use super::*;
     use serde_json::json;
 
+    /// The list in a cached value, with its names sorted so that two lists compare.
+    fn read(raw: &serde_json::Value) -> Option<Published> {
+        let mut published = Published::in_value(&raw.to_string())?;
+        published.domains.sort();
+        Some(published)
+    }
+
     #[test]
     fn a_cached_value_is_read_when_it_is_a_list() {
-        let published =
-            Published::from_value(&json!({"updated_at": 50, "domains": ["a.example", "b.example"]})).unwrap();
         assert_eq!(
-            published,
-            Published {
+            read(&json!({"updated_at": 50, "domains": ["a.example", "B.Example.", "not a name"]})),
+            Some(Published {
                 updated_at: Some(50),
                 domains: vec!["a.example".into(), "b.example".into()]
-            }
+            })
         );
-        assert_eq!(published.stamp_date(), 50);
-        let bare = Published::from_value(&json!(["a.example"])).unwrap();
         assert_eq!(
-            bare,
-            Published {
+            read(&json!(["a.example"])),
+            Some(Published {
                 updated_at: None,
                 domains: vec!["a.example".into()]
-            }
+            })
         );
-        assert_eq!(bare.stamp_date(), 0);
+        let undated = read(&json!({"updated_at": null, "domains": ["a.example"]}));
         assert_eq!(
-            Published::from_value(&json!({"updated_at": null, "domains": ["a.example"]})),
-            Some(bare.clone())
+            undated,
+            Some(Published {
+                updated_at: None,
+                domains: vec!["a.example".into()]
+            })
         );
-        assert!(bare.list().contains("a.example"));
+        assert_eq!(undated.as_ref().map(Published::stamp_date), Some(0));
+        assert!(
+            undated
+                .as_ref()
+                .is_some_and(|list| list.list().contains("a.example"))
+        );
     }
 
     #[test]
@@ -205,18 +392,21 @@ mod tests {
             json!({}),
             json!([]),
             json!(null),
+            json!(7),
             json!({"updated_at": "soon", "domains": ["a.example"]}),
             json!({"updated_at": 5.5, "domains": ["a.example"]}),
             json!({"updated_at": 5, "domains": ["a.example", 7]}),
             json!({"updated_at": 5, "domains": "a.example"}),
+            json!({"updated_at": 5, "domains": []}),
+            json!(["not a name"]),
         ] {
-            assert!(Published::from_value(&value).is_none(), "{value}");
+            assert!(read(&value).is_none(), "{value}");
         }
-        // At most `max` domains: a longer array is not a list.
-        assert_eq!(
-            domain_list(&json!(["a.example", "b.example"]), 2).unwrap(),
-            ["a.example", "b.example"]
-        );
-        assert!(domain_list(&json!(["a.example", "b.example", "c.example"]), 2).is_none());
+        // A string no name can be as long as is not a list, and a list may not be longer than
+        // the service reads.
+        let long = "a".repeat(4097);
+        assert!(read(&json!([long])).is_none());
+        let too_long = json!((0..=MAX_ENTRIES).map(|i| i.to_string()).collect::<Vec<String>>());
+        assert!(read(&too_long).is_none());
     }
 }

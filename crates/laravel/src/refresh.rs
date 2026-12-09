@@ -2,12 +2,15 @@
 //! request, so a stored or cached list is in effect at once; a running process looks again every
 //! `DISPOSABLE_EMAIL_RELOAD_INTERVAL` instead.
 
+use std::time::Duration;
+
+use laravel::cache::Repository;
 use laravel::config::Section;
 use laravel::container::Inject;
 use laravel_rust_disposable_domains_core::{ListSnapshot, ListSource};
 
 use crate::DisposableDomains;
-use crate::cache::{self, Published};
+use crate::cache::{self, ListSeen, Maybe, Published, StampSeen};
 use crate::config::DisposableDomainsConfig;
 
 /// Looks at the storage file and the cache for a list newer than the one in effect, and makes it
@@ -46,72 +49,121 @@ pub(crate) async fn tick(
     refresh(&domains, &config).await
 }
 
-/// Makes a list published to the cache since the last look current, and puts the list in effect
-/// back into the cache when the cache holds none that is as new.
+/// Takes a list from the cache when it is newer than the list in effect, and puts the list in
+/// effect back into the cache when the cache holds none that is as new.
 async fn take_from_cache(
     domains: &DisposableDomains,
     config: &DisposableDomainsConfig,
 ) -> laravel::Result<()> {
     // One read: the list, its date and its origin belong together.
     let current = domains.snapshot();
-    let nothing_loaded = matches!(current.source(), ListSource::Empty);
-    if current.updated_at().is_none() && !nothing_loaded {
+    if current.updated_at().is_none() && matches!(current.source(), ListSource::Custom) {
         // A list set in code without a date: there is nothing to compare it with, and the cache
-        // is not filled from it.
+        // is not filled from it. A list that came from the cache without a date is replaced by
+        // any dated publication.
         return Ok(());
     }
     let repository = cache::repository(config).await?;
-    let stamp = cache::stamp(&repository, config).await?;
+    let mut stamp = cache::stamp(&repository, config).await?;
+    // A stamp that is not a stamp says that a publication went wrong. It goes; the list with it
+    // is looked at next, as a list without a stamp.
+    if let Maybe::Invalid = stamp {
+        tracing::warn!(key = %config.cache_key, "the cache holds a stamp for the disposable domain list that is not a stamp; forgetting it");
+        cache::forget_stamp(&repository, config).await?;
+        stamp = Maybe::Missing;
+    }
     let active = current.updated_at();
-    let newer = match (stamp.as_ref(), active) {
-        (Some(stamp), Some(active)) => stamp.updated_at > active,
-        (Some(_), None) => nothing_loaded,
-        (None, _) => false,
+    let nothing_loaded = matches!(current.source(), ListSource::Empty);
+    // The date of a publication that promises a newer list than the one in effect.
+    let promised = match (&stamp, active) {
+        (Maybe::There(stamp), Some(active)) if stamp.updated_at > active => Some(stamp.updated_at),
+        (Maybe::There(stamp), None) if nothing_loaded => Some(stamp.updated_at),
+        _ => None,
     };
-    if !newer {
-        let from_storage =
-            matches!(current.source(), ListSource::Storage(_)) && domains.storage_file_exists();
-        let behind = stamp
-            .as_ref()
-            .is_none_or(|stamp| active.is_some_and(|active| stamp.updated_at < active));
-        if from_storage && behind {
+    let Some(promised) = promised else {
+        // The stamp promises nothing newer. When the cache is behind the list in effect, or has
+        // no stamp, a list may still be there that is newer than its stamp says, as after a
+        // publication whose stamp was not written: it is taken.
+        let behind = match &stamp {
+            Maybe::There(stamp) => active.is_some_and(|active| stamp.updated_at < active),
+            Maybe::Missing | Maybe::Invalid => true,
+        };
+        if behind && let Some(published) = cache::read(&repository, config).await? {
+            let newer = match (published.updated_at, active) {
+                (Some(date), Some(active)) => date > active,
+                (Some(_), None) => nothing_loaded,
+                (None, _) => false,
+            };
+            if newer {
+                return adopt(domains, &repository, config, published, StampSeen::NotLooked).await;
+            }
+        }
+        // A process whose list comes from the storage file puts it back when the cache holds
+        // nothing as new.
+        let stored = matches!(current.source(), ListSource::Storage(_)) && domains.storage_file_exists();
+        if behind && stored {
             let published = cache::published(current.domains(), active.unwrap_or_default());
-            if cache::repair(&repository, config, &published).await? {
+            if cache::publish_if_newer(&repository, config, &published, Duration::ZERO).await? {
                 tracing::info!(
                     "the cache held no disposable domain list as new as the one in storage; publishing it"
                 );
             }
         }
         return Ok(());
-    }
+    };
 
     // The stamp promises a newer list: the list must be there, and be the one the stamp names.
-    let promised = stamp.map_or(0, |stamp| stamp.updated_at);
+    let seen = |list| cache::Seen {
+        stamp: StampSeen::Dated(promised),
+        list,
+    };
     match cache::read(&repository, config).await? {
-        Some(published) if published.stamp_date() >= promised => adopt(domains, published),
-        Some(_) => {
-            // Two writers overlapped and an older list replaced the newer one: the stamp is
-            // forgotten, and a process that has the newer list stored publishes it again.
-            tracing::warn!(key = %config.cache_key, "the cached disposable domain list is older than its stamp; forgetting the stamp");
-            cache::forget_stamp(&repository, config).await?;
+        Some(published) if published.stamp_date() >= promised => {
+            adopt(
+                domains,
+                &repository,
+                config,
+                published,
+                StampSeen::Dated(promised),
+            )
+            .await?
+        }
+        // A list older than its stamp, or no list: a publication that went wrong. It is
+        // forgotten, and the next look fills the cache from the storage file.
+        Some(published) => {
+            tracing::warn!(key = %config.cache_key, "the cached disposable domain list is older than its stamp; forgetting both");
+            cache::forget(&repository, config, &seen(ListSeen::Dated(published.updated_at))).await?;
         }
         None => {
-            // A stamp without its list: the list was evicted or written away by hand.
-            tracing::warn!(key = %config.cache_key, "the cache holds a stamp for a disposable domain list that is not there; forgetting the stamp");
-            cache::forget_stamp(&repository, config).await?;
+            tracing::warn!(key = %config.cache_key, "the cache holds a stamp for a disposable domain list that is not there; forgetting both");
+            cache::forget(&repository, config, &seen(ListSeen::NotAList)).await?;
         }
     }
     Ok(())
 }
 
-/// Makes a list from the cache current when it is newer than the list in effect.
-pub(crate) fn adopt(domains: &DisposableDomains, published: Published) {
-    let list = ListSnapshot::new(published.list(), published.updated_at, ListSource::Cache);
+/// Makes a list from the cache current when it is newer than the list in effect. A list the
+/// service refuses is logged and forgotten, with its stamp, so that it is not read again.
+pub(crate) async fn adopt(
+    domains: &DisposableDomains,
+    repository: &Repository,
+    config: &DisposableDomainsConfig,
+    published: Published,
+    stamp: StampSeen,
+) -> laravel::Result<()> {
+    let date = published.updated_at;
+    let list = ListSnapshot::new(published.list(), date, ListSource::Cache);
     match domains.adopt(list) {
         Ok(true) => tracing::info!("using the newer disposable domain list from the cache"),
         Ok(false) => {}
         Err(error) => {
-            tracing::warn!(%error, "the disposable domain list in the cache was refused");
+            tracing::warn!(%error, "the disposable domain list in the cache was refused; forgetting it");
+            let seen = cache::Seen {
+                stamp,
+                list: ListSeen::Dated(date),
+            };
+            cache::forget(repository, config, &seen).await?;
         }
     }
+    Ok(())
 }

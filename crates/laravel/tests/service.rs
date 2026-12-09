@@ -7,6 +7,7 @@ use std::fs;
 use std::time::Duration;
 
 use common::Scratch;
+use laravel::testing::MakesConsoleRequests;
 use laravel_rust_disposable_domains::testing::StaticMxResolver;
 use laravel_rust_disposable_domains::{
     DEFAULT_SOURCE, DisposableDomains, DisposableDomainsConfig, DisposableDomainsServiceProvider, Domains,
@@ -518,6 +519,126 @@ async fn with_the_cache_off_nothing_is_read_written_or_forgotten() {
         refresh(&domains, &config).await.unwrap();
         assert_eq!(domains.list_source(), ListSource::Bundled);
         assert_eq!(reload().await.unwrap(), ListSource::Bundled);
+    })
+    .await;
+}
+
+/// Stores `names` as the list in effect, as an update does, and returns the date it was given.
+async fn stored(domains: &laravel::container::Inject<DisposableDomains>, names: &[&str]) -> i64 {
+    let now = laravel::now().timestamp().as_millisecond();
+    domains
+        .save(ListSnapshot::new(
+            Domains::new(names.iter().copied()),
+            Some(now),
+            ListSource::Custom,
+        ))
+        .unwrap();
+    now
+}
+
+#[laravel::test]
+async fn a_stamp_that_is_not_a_stamp_is_forgotten_and_does_not_stop_the_repair() {
+    let scratch = Scratch::new();
+    let app = application(&scratch);
+    app.scope(|| async {
+        let domains = service(&app).await;
+        let config = app.config().section::<DisposableDomainsConfig>().clone();
+        let now = stored(&domains, &["stored.example"]).await;
+
+        // A stamp that cannot be read as one, and no list: a publication that went wrong. It is
+        // forgotten, and the same look publishes the stored list.
+        laravel::cache::put(STAMP, "not-a-stamp", DAY).await.unwrap();
+        refresh(&domains, &config).await.unwrap();
+        assert_eq!(
+            cached(KEY).await.unwrap(),
+            json!({ "updated_at": now, "domains": ["stored.example"] })
+        );
+        assert_eq!(
+            cached(STAMP).await.unwrap(),
+            json!({ "updated_at": now, "count": 1 })
+        );
+    })
+    .await;
+}
+
+#[laravel::test]
+async fn a_list_the_service_refuses_is_forgotten_and_the_stored_list_is_published() {
+    let scratch = Scratch::new();
+    let app = common::configure(&scratch, DisposableDomainsServiceProvider::new())
+        .with_envs([("DISPOSABLE_EMAIL_MIN_DOMAINS", "2".to_owned())])
+        .create();
+    app.scope(|| async {
+        let domains = service(&app).await;
+        let config = app.config().section::<DisposableDomainsConfig>().clone();
+        let now = stored(&domains, &["stored.example", "other.example"]).await;
+
+        // Another process published a list that is too small, with a valid stamp.
+        cached_list(now + 60_000, &["only.example"]).await;
+        refresh(&domains, &config).await.unwrap();
+        assert_eq!(domains.list_source(), ListSource::Storage(scratch.storage()));
+        assert_eq!((cached(KEY).await, cached(STAMP).await), (None, None));
+
+        // The next look finds nothing in the cache and publishes the stored list.
+        refresh(&domains, &config).await.unwrap();
+        assert_eq!(cached(STAMP).await.unwrap()["count"], 2);
+    })
+    .await;
+}
+
+#[laravel::test]
+async fn publish_refuses_a_list_the_service_does_not_accept_and_never_replaces_a_newer_list() {
+    let scratch = Scratch::new();
+    let app = common::configure(&scratch, DisposableDomainsServiceProvider::new())
+        .with_envs([("DISPOSABLE_EMAIL_MIN_DOMAINS", "2".to_owned())])
+        .create();
+    app.scope(|| async {
+        let error = publish(Domains::new(["only.example"]))
+            .await
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("fewer than the minimum of 2"), "{error}");
+        assert_eq!(cached(KEY).await, None);
+
+        // A list another server published a little ahead of this one's clock.
+        let soon = laravel::now().timestamp().as_millisecond() + 3_600_000;
+        cached_list(soon, &["soon.example", "more.example"]).await;
+        publish(Domains::new(["mine.example", "more.example"]))
+            .await
+            .unwrap();
+        assert_eq!(
+            cached(KEY).await.unwrap()["domains"],
+            json!(["soon.example", "more.example"])
+        );
+    })
+    .await;
+}
+
+#[laravel::test]
+async fn an_update_never_replaces_a_newer_cached_list() {
+    let scratch = Scratch::new();
+    let source = scratch.file("list.json", r#"["fetched.example"]"#);
+    let app = common::configure(&scratch, DisposableDomainsServiceProvider::new())
+        .with_envs([("DISPOSABLE_EMAIL_SOURCES", source)])
+        .create();
+    app.scope(|| async {
+        let soon = laravel::now().timestamp().as_millisecond() + 3_600_000;
+        cached_list(soon, &["soon.example"]).await;
+
+        app.command("disposable:update").await.assert_successful();
+
+        // This server stored and uses its own list; the cache keeps the newer one, and the
+        // server takes it at its next look.
+        assert_eq!(
+            fs::read_to_string(scratch.storage()).unwrap(),
+            r#"["fetched.example"]"#
+        );
+        assert_eq!(cached(KEY).await.unwrap()["domains"], json!(["soon.example"]));
+        let domains = service(&app).await;
+        refresh(&domains, app.config().section::<DisposableDomainsConfig>())
+            .await
+            .unwrap();
+        assert_eq!(domains.list_source(), ListSource::Cache);
+        assert!(domains.is_disposable("someone@soon.example"));
     })
     .await;
 }

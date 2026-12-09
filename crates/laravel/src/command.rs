@@ -63,8 +63,13 @@ pub async fn update(
     };
 
     if config.cache_enabled {
+        // Newest wins: the cache keeps a list that is already as new as this one.
         let failure = match cache::repository(&config).await {
-            Ok(repository) => cache::write(&repository, &config, &published).await.err(),
+            Ok(repository) => {
+                cache::publish_if_newer(&repository, &config, &published, crate::manage::PUBLISH_WAIT)
+                    .await
+                    .err()
+            }
             Err(error) => Some(error),
         };
         if let Some(error) = failure {

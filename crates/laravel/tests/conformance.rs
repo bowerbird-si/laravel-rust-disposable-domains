@@ -507,14 +507,12 @@ async fn run_validation(id: &str, input: &Value, expected: &Value) -> Result<(),
             // PHP shows the text its `validation.php` holds; the port shows the message given to
             // `Indisposable::message`. The case's text differs from the port's built-in message,
             // so the case tells a replaced message from the built-in one.
-            let translation = input["translation"].as_str().unwrap_or_default();
-            if translation.is_empty() || translation == Indisposable::MESSAGE {
-                differs!(
-                    fails,
-                    "{id}: the translation must differ from the built-in message"
-                );
+            // `Indisposable::message` takes a `&'static str`, so the case's text is repeated here.
+            const TRANSLATION: &str = "No throwaway addresses here.";
+            if input["translation"] != json!(TRANSLATION) {
+                differs!(fails, "{id}: the case's translation is no longer {TRANSLATION:?}");
             }
-            let rule = Indisposable::new().message(translation.to_owned().leak());
+            let rule = Indisposable::new().message(TRANSLATION);
             let (passes, first_error) = validate_with(&app, input, rule.into()).await;
             if expected["passes"].as_bool() != Some(passes) {
                 differs!(fails, "passes: PHP {}, port {passes}", expected["passes"]);
@@ -1013,20 +1011,22 @@ async fn run_command(id: &str, input: &Value, expected: &Value) -> Result<(), St
     if let Err(error) = app.boot().await
         && id == "command-update-non-array-sources-fails"
         && expected["exit_code"] == json!(1)
-        && error.to_string().contains("unusable source")
+        && error.to_string().contains("source 1 is not usable")
     {
         // PHP fails inside the command ("Source URLs should be defined in an array"); the port refuses to boot.
         return Ok(());
     }
     let run = app.command("disposable:update").await;
+    let requests = fetcher.requests.lock().unwrap().clone();
+    let active = set_of(&app.resolve::<DisposableDomains>().await);
     let port = Run {
         exit_code: run.exit_code(),
         output: format!("{}{}", run.output(), run.error_output()),
-        requests: fetcher.requests.lock().unwrap().clone(),
+        requests,
         storage: fs::read_to_string(&storage)
             .ok()
             .map(|text| set(&strings(&serde_json::from_str::<Value>(&text).unwrap()))),
-        active: set_of(&app.resolve::<DisposableDomains>().await),
+        active,
     };
     match id {
         "command-update-single-source"
@@ -1139,7 +1139,16 @@ async fn run_command(id: &str, input: &Value, expected: &Value) -> Result<(), St
                     port.storage
                 );
             }
-            if !port.output.contains("Saving response to storage...") {
+            // PHP has its own line for it; the port prints the storage error.
+            if !strings(&expected["output_lines"])
+                .iter()
+                .any(|line| line.contains("Could not write to storage"))
+            {
+                differs!(fails, "{id}: PHP's output no longer says so: {expected}");
+            }
+            if !port.output.contains("Saving response to storage...")
+                || !port.output.contains("could not be written")
+            {
                 differs!(fails, "{id}: {}", port.output);
             }
         }

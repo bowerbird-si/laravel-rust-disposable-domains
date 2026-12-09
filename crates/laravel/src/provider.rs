@@ -7,7 +7,9 @@ use laravel::config::{Config, Env};
 use laravel::container::{Container, Registrar};
 use laravel::foundation::ServiceProvider;
 use laravel::time::ExactDuration;
-use laravel_rust_disposable_domains_core::{DisposableDomains, Domains, Fetcher, MxFuture, MxResolver};
+use laravel_rust_disposable_domains_core::{
+    DisposableDomains, Domains, Fetcher, MxFuture, MxResolver, Source,
+};
 
 use crate::cache;
 use crate::config::DisposableDomainsConfig;
@@ -175,23 +177,40 @@ async fn service(
     Ok(service)
 }
 
-/// Makes the cached list current when it is newer than the one in effect.
+/// Makes the cached list current when it is newer than the one in effect. A cached value that is
+/// not a list is forgotten.
 pub(crate) async fn adopt_from_cache(service: &DisposableDomains) -> laravel::Result<()> {
     let config = laravel::config().section::<DisposableDomainsConfig>().clone();
     let repository = cache::repository(&config).await?;
-    if let Some(published) = cache::read(&repository, &config).await? {
-        refresh::adopt(service, published);
+    match cache::read(&repository, &config).await? {
+        Some(published) => {
+            refresh::adopt(
+                service,
+                &repository,
+                &config,
+                published,
+                cache::StampSeen::NotLooked,
+            )
+            .await?
+        }
+        None => {
+            cache::forget(&repository, &config, &cache::Seen::not_a_list()).await?;
+        }
     }
     Ok(())
 }
 
 /// Refuses settings the package cannot work with, so the application does not start with them.
 fn check(section: &DisposableDomainsConfig) -> laravel::Result<()> {
-    section.sources().map_err(|error| {
-        laravel::Error::msg(format!(
-            "DISPOSABLE_EMAIL_SOURCES holds an unusable source: {error}"
-        ))
-    })?;
+    // The source is named by its position: a URL that was refused may hold credentials.
+    for (index, source) in section.sources.iter().enumerate() {
+        if let Err(error) = Source::parse(source) {
+            return Err(laravel::Error::msg(format!(
+                "DISPOSABLE_EMAIL_SOURCES: source {} is not usable: {error}",
+                index + 1
+            )));
+        }
+    }
     if section.fetch_timeout.is_zero() {
         return Err(laravel::Error::msg(
             "DISPOSABLE_EMAIL_FETCH_TIMEOUT must be longer than zero",

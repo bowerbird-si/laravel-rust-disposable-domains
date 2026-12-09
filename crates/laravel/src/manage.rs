@@ -1,6 +1,8 @@
 //! What an application does to the list at runtime, besides `disposable:update`: PHP's public
 //! methods on `DisposableDomains` for the storage file and the cache.
 
+use std::time::Duration;
+
 use laravel::container::Inject;
 use laravel_rust_disposable_domains_core::{Domains, ListSource};
 
@@ -56,23 +58,36 @@ pub async fn flush_cache() -> laravel::Result<()> {
         return Ok(());
     }
     let repository = cache::repository(&config).await?;
-    cache::forget(&repository, &config).await
+    cache::forget_both(&repository, &config).await
 }
 
-/// Stores `domains` in the application's cache with the current time, as `disposable:update` does,
+/// How long a publication waits for another writer to the cache to finish.
+pub(crate) const PUBLISH_WAIT: Duration = Duration::from_secs(5);
+
+/// Stores `list` in the application's cache with the current time, as `disposable:update` does,
 /// so every process that shares the store uses it at its next reload. PHP's `saveToCache($domains)`.
 /// An empty set stores nothing, as in PHP, and with the cache off (`DISPOSABLE_EMAIL_CACHE=false`)
-/// nothing is stored.
-pub async fn publish(domains: Domains) -> laravel::Result<()> {
-    if domains.is_empty() {
+/// nothing is stored. The list must be one the service accepts: at least
+/// `DISPOSABLE_EMAIL_MIN_DOMAINS` domain names, and no more than `DISPOSABLE_EMAIL_FETCH_MAX_BYTES`
+/// stored. It is not stored when the cache already holds a list that is as new.
+pub async fn publish(list: Domains) -> laravel::Result<()> {
+    if list.is_empty() {
         return Ok(());
     }
+    domains().await?.check_list(&list)?;
     let config = laravel::config().section::<DisposableDomainsConfig>().clone();
     if !config.cache_enabled {
         return Ok(());
     }
     let repository = cache::repository(&config).await?;
-    cache::write(&repository, &config, &cache::published(&domains, now())).await
+    cache::publish_if_newer(
+        &repository,
+        &config,
+        &cache::published(&list, now()),
+        PUBLISH_WAIT,
+    )
+    .await?;
+    Ok(())
 }
 
 /// The cache key of the list: PHP's `getCacheKey()`. It is the `DISPOSABLE_EMAIL_CACHE_KEY`

@@ -24,7 +24,7 @@ const DEFAULT_STORAGE_FILE: &str = "framework/disposable_domains.json";
 /// assert!(config.cache_enabled);
 /// assert_eq!(config.cache_key, "disposable_email:domains");
 /// ```
-#[derive(Debug, Clone, Section)]
+#[derive(Clone, Section)]
 #[non_exhaustive]
 pub struct DisposableDomainsConfig {
     /// JSON files with a list of disposable domains (`DISPOSABLE_EMAIL_SOURCES`, comma-separated):
@@ -105,6 +105,38 @@ impl DisposableDomainsConfig {
     }
 }
 
+/// `Debug` shows the sources without their credentials and without their query, which may hold a
+/// token: configuration is logged, and a signed URL is configuration.
+impl std::fmt::Debug for DisposableDomainsConfig {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let sources: Vec<String> = self
+            .sources
+            .iter()
+            .map(|source| {
+                Source::parse(source)
+                    .map_or_else(|_| "<not a usable source>".to_owned(), |source| source.redacted())
+            })
+            .collect();
+        f.debug_struct("DisposableDomainsConfig")
+            .field("sources", &sources)
+            .field("storage", &self.storage)
+            .field("whitelist", &self.whitelist)
+            .field("blacklist", &self.blacklist)
+            .field("include_subdomains", &self.include_subdomains)
+            .field("cache_enabled", &self.cache_enabled)
+            .field("cache_store", &self.cache_store)
+            .field("cache_key", &self.cache_key)
+            .field("cache_ttl", &self.cache_ttl)
+            .field("reload_interval", &self.reload_interval)
+            .field("fetch_timeout", &self.fetch_timeout)
+            .field("fetch_max_bytes", &self.fetch_max_bytes)
+            .field("min_domains", &self.min_domains)
+            .field("mx_cache_ttl", &self.mx_cache_ttl)
+            .field("mx_cache_capacity", &self.mx_cache_capacity)
+            .finish()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -177,5 +209,23 @@ mod tests {
     fn a_bad_source_is_reported_by_sources() {
         let config = from(&[("DISPOSABLE_EMAIL_SOURCES", "http://a.example/list.json")]);
         assert!(matches!(config.sources(), Err(SourceError::InsecureScheme(_))));
+    }
+
+    #[test]
+    fn debug_output_never_shows_a_sources_credentials_or_query() {
+        let config = from(&[(
+            "DISPOSABLE_EMAIL_SOURCES",
+            "https://user:secret@example.com/list.json?token=abc, https://lists.example/list.json?key=abc, /etc/lists.json",
+        )]);
+        let shown = format!("{config:?}");
+        assert!(
+            shown.contains("<not a usable source>")
+                && shown.contains("https://lists.example/list.json")
+                && shown.contains("/etc/lists.json"),
+            "{shown}"
+        );
+        for hidden in ["secret", "token", "abc", "user@"] {
+            assert!(!shown.contains(hidden), "{hidden}: {shown}");
+        }
     }
 }
