@@ -66,12 +66,13 @@ second apart. The newest list wins:
   it alone. Only the command or `reload()` changes it.
 
 So a storage file restored from a backup keeps its older date and is not taken over. To roll back, put
-the older list in the storage file, call `flush_cache()`, then call `reload()` on each process or
-restart them: left alone, every process keeps the newest list it has seen.
+the older list in the storage file, call `flush_cache()`, then call `reload()` on each process. A
+restart alone is not enough: at startup the bundled list, or a list another server published to the
+cache, may be newer than the file.
 
 To look now instead of waiting for the tick, call `refresh(&domains, &config)` with the service and the
-`DisposableDomainsConfig` section. `reload()` loads the list again as at startup, which is PHP's
-`bootstrap()`.
+`DisposableDomainsConfig` section. `reload()` loads the storage file's list whatever its age, or else
+the bundled list, and then a newer list from the cache, which is close to PHP's `bootstrap()`.
 
 ## Several servers
 
@@ -82,10 +83,15 @@ Servers that share a cache store, such as Redis or the database, share the list 
 
 A server whose storage file is newer than the cached list, as after a failed step 4, puts its list in
 the cache at its next reload. So the cache heals itself, and the newest list everywhere is the one in
-effect. The server looks at the cache once more right before it writes, so a list that another server
-published meanwhile stays. When a publication lands in the small moment between that look and the
-write, the older list overwrites it for one interval: the next server that has the newer list stored
-puts it back.
+effect. Nothing is ever written over a list that is as new, and writers hold a lock of the cache store
+while they write the list and its stamp, so that no reader meets one list with the other's stamp. A
+cache store without locks cannot keep two writers apart: there, a publication that lands between a
+writer's last look and its write can be overwritten by an older list, until the next server that has
+the newer list stored puts it back.
+
+A list that is not a list, a stamp without its list, and a list the service refuses (too small, or
+dated more than a day ahead) are forgotten, and the next look fills the cache from the storage file.
+A list without its stamp is kept: a server that finds it newer than its own list takes it.
 
 `flush_cache()` is forgotten the same way: a server whose list comes from the storage file puts that
 list back at its next reload, as PHP's `bootstrap()` does. After `flush_storage()` it does not, since

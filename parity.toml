@@ -45,6 +45,9 @@ id = "disposable.config.sources"
 upstream = "sources (default: jsDelivr URL of disposable/disposable-email-domains domains.json)"
 status = "covered"
 tests = [
+  "crates/core/src/source.rs::a_query_value_without_a_name_is_refused",
+  "crates/core/src/source.rs::errors_never_show_credentials_or_a_query",
+  "crates/laravel/src/config.rs::debug_output_never_shows_a_sources_credentials_or_query",
   "crates/laravel/tests/command.rs::fetches_an_https_source_through_the_http_client_and_publishes_to_the_cache",
   "crates/laravel/src/config.rs::defaults_are_phps",
   "crates/laravel/tests/conformance.rs::config_matches_php_except_where_the_port_differs_on_purpose",
@@ -182,6 +185,7 @@ upstream = "The part after the first `@`, lowercased with `strtolower`, compared
 status = "diverged"
 reason = "The domain is the part after the last `@`, and every domain is normalised before it is compared: IDNA to ASCII, lowercase, and without its final root dot. So a quoted local part that holds an `@`, the Unicode spelling of a listed name, a full-width spelling and a listed domain followed by a root dot are disposable here and pass in PHP. A domain that is not a DNS name is not disposable, and input over 4 KiB is not a name at all; the validation rule rejects such an address with the `email` rule's message instead of passing it."
 tests = [
+  "crates/core/src/domain.rs::refuses_a_name_of_254_octets_with_or_without_a_root_dot",
   "crates/core/src/domain.rs::extracts_the_domain_after_the_last_at",
   "crates/core/src/domain.rs::a_normalised_name_is_borrowed_and_a_long_spelling_is_the_same_name",
   "crates/core/src/domain.rs::input_over_the_limit_is_not_a_name_whatever_it_maps_to",
@@ -286,6 +290,7 @@ upstream = "In-memory $mxCache of resolved MX targets, keyed by domain"
 status = "diverged"
 reason = "Targets are remembered per domain for a time to live (5 minutes by default) and at most 10,000 domains. PHP remembers every domain for the lifetime of the object, and keeps the empty answer of a failed lookup; the port asks DNS again after a failure."
 tests = [
+  "crates/core/tests/service.rs::an_answer_with_more_exchangers_than_a_domain_needs_is_not_remembered",
   "crates/core/tests/service.rs::targets_are_remembered_per_domain_not_per_verdict",
   "crates/core/src/service.rs::mx_entries_expire_by_the_clock",
   "crates/core/tests/service.rs::the_mx_cache_is_bounded",
@@ -378,6 +383,8 @@ upstream = "getFromStorage(): the storage file, else the bundled list, minus the
 status = "diverged"
 reason = "When the service is built with the bundled list, the newer of the storage file and the bundled list is loaded, so a storage file older than the release's bundled list no longer shadows it; `reload()`, and a build without the bundled list, take the storage file whatever its date. A storage file that is not a list, that holds fewer domain names than the minimum, or that is dated more than a day ahead of the clock, is not loaded and the bundled list takes its place, where PHP throws a `TypeError`. The whitelist is applied when an address is checked, not when the list is loaded."
 tests = [
+  "crates/core/tests/without_bundle.rs::a_storage_path_that_cannot_be_a_file_is_an_error",
+  "crates/core/src/storage.rs::reads_regular_files_only",
   "crates/core/tests/service.rs::loads_the_storage_file_else_the_bundled_list",
   "crates/core/tests/service.rs::the_newer_of_the_storage_file_and_the_bundled_list_wins",
   "crates/core/tests/service.rs::an_unusable_storage_file_falls_back_to_the_bundled_list",
@@ -394,6 +401,9 @@ upstream = "DisposableDomains::saveToStorage(array $domains)"
 status = "diverged"
 reason = "The file is written atomically (a temporary file in the same directory, then a rename, with the directory created) and the stored list becomes current at once, whatever its date. A list with fewer domain names than the minimum is refused and nothing is written. The cache is not evicted here: a cached list older than the stored one is never used, and `flush_cache()` is separate. PHP writes the file in place, keeps the previous list until `bootstrap()` runs, and forgets the cached list."
 tests = [
+  "crates/core/tests/service.rs::a_stored_list_keeps_its_date_on_disk",
+  "crates/core/tests/service.rs::no_list_is_ever_empty_however_the_service_is_built",
+  "crates/core/src/storage.rs::a_replaced_file_keeps_its_permissions_and_a_new_one_gets_phps",
   "crates/core/tests/service.rs::saves_flushes_reloads_and_refreshes",
   "crates/core/tests/service.rs::the_minimum_size_holds_for_every_list_but_the_one_the_builder_starts_with",
   "crates/laravel/tests/conformance.rs::storage_and_cache_match_php_except_where_the_port_differs_on_purpose",
@@ -438,6 +448,10 @@ upstream = "getFromCache(): a cached non-empty array is used as the list"
 status = "diverged"
 reason = "The cached list is used when it is newer than the list loaded from the storage file or the bundled list, and while the application runs only when it is strictly newer than the list in effect; PHP always prefers the cache. It is stored with the time it was updated, in milliseconds. A bare list, as PHP's cache holds, has no date and is used only when nothing else is loaded. A list with fewer domain names than the minimum, or one dated more than a day ahead of the clock, is refused. The whitelist is applied to it, where PHP skips the whitelist for a cached list."
 tests = [
+  "crates/laravel/tests/service.rs::an_update_never_replaces_a_newer_cached_list",
+  "crates/laravel/tests/service.rs::a_stamp_that_is_not_a_stamp_is_forgotten_and_does_not_stop_the_repair",
+  "crates/laravel/tests/service.rs::a_list_the_service_refuses_is_forgotten_and_the_stored_list_is_published",
+  "crates/laravel/src/cache.rs::anything_else_is_not_a_list",
   "crates/laravel/tests/service.rs::a_newer_list_in_the_cache_is_used_from_the_start",
   "crates/laravel/tests/service.rs::an_older_cached_list_loses_and_a_value_that_is_no_list_is_forgotten",
   "crates/laravel/tests/service.rs::a_list_another_process_published_is_taken_over_by_the_reload",
@@ -454,6 +468,8 @@ upstream = "DisposableDomains::saveToCache(?array $domains = null), stored forev
 status = "diverged"
 reason = "`publish` stores the list with the time it was updated, for `DISPOSABLE_EMAIL_CACHE_TTL` (a year): the framework's cache has no entry that never expires, as PHP's `forever`. An empty set stores nothing, and with the cache off nothing is stored, as in PHP."
 tests = [
+  "crates/laravel/tests/service.rs::publish_refuses_a_list_the_service_does_not_accept_and_never_replaces_a_newer_list",
+  "crates/laravel/tests/service.rs::an_update_never_replaces_a_newer_cached_list",
   "crates/laravel/tests/service.rs::the_storage_and_cache_helpers_do_what_phps_methods_do",
   "crates/laravel/tests/service.rs::with_the_cache_off_nothing_is_read_written_or_forgotten",
   "crates/laravel/tests/conformance.rs::storage_and_cache_match_php_except_where_the_port_differs_on_purpose",
@@ -476,6 +492,8 @@ upstream = "A string or empty cache value is flushed and the list is loaded from
 status = "diverged"
 reason = "A cached value that is not a list is forgotten and the list is loaded from the storage file or the bundled list, as in PHP. PHP then stores that list back into the cache at once; the port does so at its next reload, and only from the storage file."
 tests = [
+  "crates/laravel/tests/service.rs::a_stamp_that_is_not_a_stamp_is_forgotten_and_does_not_stop_the_repair",
+  "crates/laravel/tests/service.rs::a_list_the_service_refuses_is_forgotten_and_the_stored_list_is_published",
   "crates/laravel/tests/service.rs::an_older_cached_list_loses_and_a_value_that_is_no_list_is_forgotten",
   "crates/laravel/tests/conformance.rs::storage_and_cache_match_php_except_where_the_port_differs_on_purpose",
   "conformance/cases/storage_cache.json#cache-invalid-string-recovered",
@@ -538,6 +556,8 @@ id = "disposable.command.update"
 upstream = "php artisan disposable:update"
 status = "covered"
 tests = [
+  "crates/core/tests/service.rs::a_merge_with_more_names_than_the_service_reads_is_refused",
+  "crates/core/src/list.rs::stops_at_the_entry_limit",
   "crates/laravel/tests/command.rs::fetches_merges_and_stores_file_sources",
   "crates/laravel/tests/command.rs::fetches_an_https_source_through_the_http_client_and_publishes_to_the_cache",
   "crates/laravel/tests/conformance.rs::fetching_and_the_command_match_php_except_where_the_port_differs_on_purpose",
@@ -570,7 +590,7 @@ core = true
 
 [[ability]]
 id = "disposable.command.update_failure_preserves_storage"
-upstream = "disposable:update leaves the stored list untouched when it fails"
+upstream = "disposable:update leaves the stored list untouched when a source fails before the list is stored"
 status = "covered"
 tests = [
   "crates/laravel/tests/command.rs::a_failed_fetch_leaves_the_stored_list_and_says_why",
@@ -615,7 +635,8 @@ tests = [
 [[ability]]
 id = "disposable.command.update_unwritable_storage"
 upstream = "disposable:update with a storage path that cannot be written: `Could not write to storage (path)!`, exit code 1, the list in effect stays"
-status = "covered"
+status = "diverged"
+reason = "PHP prints `Could not write to storage (path)!` and writes nothing: the parent directory of the storage path must exist. The port creates a missing parent directory, and only fails when the path cannot be a file, with the storage error (`the file ... could not be written: ...`). Both exit with status 1 and leave the list in effect."
 tests = [
   "crates/core/src/storage.rs::leaves_a_temporary_file_of_an_earlier_run_alone",
   "crates/laravel/tests/conformance.rs::fetching_and_the_command_match_php_except_where_the_port_differs_on_purpose",
@@ -627,7 +648,8 @@ core = true
 [[ability]]
 id = "disposable.command.update_fetch_exception"
 upstream = "disposable:update when a fetcher throws: the command ends and the stored list stays"
-status = "covered"
+status = "diverged"
+reason = "PHP lets the fetcher's exception end the command, so there is no exit status and a trace is printed; the port prints the reason and exits with status 1. The stored list stays in both."
 tests = [
   "crates/laravel/tests/command.rs::a_failed_fetch_leaves_the_stored_list_and_says_why",
   "crates/core/tests/service.rs::a_failed_update_leaves_the_stored_list_untouched",
@@ -697,7 +719,8 @@ core = true
 [[ability]]
 id = "disposable.rule.message"
 upstream = "$fail('validation.indisposable'): without a translation, the key itself is the message"
-status = "covered"
+status = "diverged"
+reason = "Without a translation PHP fails the address with the key `validation.indisposable` as the message; the port fails it with the built-in sentence `Disposable email addresses are not allowed.`, the text PHP's UPGRADING.md tells applications to add to `validation.php`."
 tests = [
   "crates/laravel/tests/rule.rs::a_disposable_address_is_rejected_with_the_message",
   "crates/laravel/tests/conformance.rs::validation_matches_php_except_where_the_port_differs_on_purpose",

@@ -31,8 +31,11 @@ https://cdn.jsdelivr.net/gh/disposable/disposable-email-domains@master/domains.j
 ```
 
 A source is an `https` URL or the absolute path of a file. `http` URLs, URLs with credentials or a
-fragment, relative paths, and `file://` URLs with a host, a query or a fragment are refused, and the
-application does not start. The command merges every source; a list must be an array of strings.
+fragment, a query that holds a value without a name (`?token` instead of `?token=...`, which HTTP
+clients trace as it is), relative paths, and `file://` URLs with a host, a query or a fragment are
+refused, and the application does not start. An error names the source by its position and never
+shows its credentials or its query. The command merges every source; a list must be an array of
+strings.
 
 jsDelivr is a free service without an uptime guarantee, as the PHP package notes. Keep the bundled
 list as the fallback, or name a source you control.
@@ -72,8 +75,9 @@ it when it starts.
 ### `DISPOSABLE_EMAIL_CACHE_KEY`
 
 The cache key of the list: PHP's `cache.key`. Default: `disposable_email:domains`. It comes from this
-setting or from `with_config`, and is read when the application starts. The port keeps a second key,
-with `:stamp` appended, for the time of the last update.
+setting or from `with_config`, and is read when the application starts. The port keeps two more keys
+next to it: one with `:stamp` appended, for the date of the last update, and one with `:lock`
+appended, which writers hold while they write the list and its stamp.
 
 ## The port's own settings
 

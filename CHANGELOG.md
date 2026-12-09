@@ -9,7 +9,7 @@ versioning rules: while the version is `0.x`, a minor release may break, a patch
 ### Added
 
 - A Rust port of propaganistas/laravel-disposable-email 3.0.1 for Laravel for Rust: every PHP ability
-  is covered by a test or listed as a deliberate difference in `parity.toml` (31 covered, 31 different).
+  is covered by a test or listed as a deliberate difference in `parity.toml` (28 covered, 34 different).
 - `laravel-rust-disposable-domains-core`, the framework-free core: domain normalisation (IDNA, the part
   after the last `@`, one root dot removed), the `Domains` list, matching with whitelist, blacklist and
   subdomains, MX inspection behind an `MxResolver` trait (`hickory-resolver` with the `hickory`
@@ -31,8 +31,12 @@ versioning rules: while the version is `0.x`, a minor release may break, a patch
 - `Builder::clock`, which lets the service refuse a list dated more than a day ahead.
 - `redacted_url`, which removes the credentials and the query of a URL for error messages and log
   lines.
-- Limits that hold wherever a list comes from: at least `DISPOSABLE_EMAIL_MIN_DOMAINS` domains, and at
-  most `DISPOSABLE_EMAIL_FETCH_MAX_BYTES`. Only regular files are read as sources.
+- Limits that hold wherever a list comes from, be it a source, the storage file, the cache or a call:
+  no list is ever empty, each holds at least `DISPOSABLE_EMAIL_MIN_DOMAINS` domains and at most a
+  million, and none is larger than `DISPOSABLE_EMAIL_FETCH_MAX_BYTES`. Only regular files are read.
+- Writers to the cache hold a lock and never replace a newer list; a publication that went wrong is
+  forgotten and repaired from the storage file.
+- No error, log line or `Debug` output shows the credentials or the query of a source's URL.
 
 ### Fixed
 
