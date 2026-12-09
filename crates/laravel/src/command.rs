@@ -63,12 +63,17 @@ pub async fn update(
     };
 
     if config.cache_enabled {
-        // Newest wins: the cache keeps a list that is already as new as this one.
         let failure = match cache::repository(&config).await {
             Ok(repository) => {
-                cache::publish_if_newer(&repository, &config, &published, crate::manage::PUBLISH_WAIT)
+                match cache::publish_if_newer(&repository, &config, &published, crate::manage::PUBLISH_WAIT)
                     .await
-                    .err()
+                {
+                    // Newest wins: the cache keeps a list that is already as new as this one.
+                    Ok(cache::Publication::Written | cache::Publication::AlreadyCurrent) => None,
+                    // Nothing was written: the cache was not refreshed.
+                    Ok(cache::Publication::Contended) => Some(crate::manage::contended()),
+                    Err(error) => Some(error),
+                }
             }
             Err(error) => Some(error),
         };

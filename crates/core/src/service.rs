@@ -661,16 +661,13 @@ impl DisposableDomains {
             });
         }
         let _writer = lock(&self.inner.writers);
-        storage::write(
+        let file = storage::write(
             &path,
             list.domains.to_json().as_bytes(),
             file_date(list.updated_at),
         )?;
-        let source = ListSource::Storage(path.clone());
-        self.swap(State::with_list(
-            ListSnapshot { source, ..list },
-            file_state_of(&path),
-        ));
+        let source = ListSource::Storage(path);
+        self.swap(State::with_list(ListSnapshot { source, ..list }, file));
         Ok(())
     }
 
@@ -775,17 +772,17 @@ impl DisposableDomains {
         let _writer = lock(&self.inner.writers);
         let stored = match self.inner.storage.as_deref() {
             Some(path) => {
-                storage::write(
+                let file = storage::write(
                     path,
                     fetched.domains.to_json().as_bytes(),
                     file_date(Some(updated_at)),
                 )?;
-                Some(path.to_path_buf())
+                Some((path.to_path_buf(), file))
             }
             None => None,
         };
         let source = match &stored {
-            Some(path) => ListSource::Storage(path.clone()),
+            Some((path, _)) => ListSource::Storage(path.clone()),
             None => ListSource::Custom,
         };
         self.swap(State::with_list(
@@ -794,14 +791,17 @@ impl DisposableDomains {
                 updated_at: Some(updated_at),
                 source,
             },
-            stored.as_deref().map(file_state_of).unwrap_or(FileState::Unknown),
+            stored
+                .as_ref()
+                .map(|(_, file)| *file)
+                .unwrap_or(FileState::Unknown),
         ));
         Ok(UpdateReport {
             updated_at,
             domains: count,
             per_source: fetched.per_source.clone(),
             skipped: fetched.skipped,
-            stored,
+            stored: stored.map(|(path, _)| path),
         })
     }
 
@@ -922,11 +922,6 @@ fn file_date(updated_at: Option<i64>) -> Option<SystemTime> {
     updated_at
         .filter(|updated_at| *updated_at >= 0)
         .map(|updated_at| UNIX_EPOCH + Duration::from_millis(updated_at as u64))
-}
-
-/// What the storage file is now. A path that cannot be a storage file counts as no file.
-fn file_state_of(path: &Path) -> FileState {
-    storage::state(path).unwrap_or(FileState::Absent)
 }
 
 impl fmt::Debug for DisposableDomains {

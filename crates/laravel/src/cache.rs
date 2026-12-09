@@ -50,7 +50,13 @@ impl Published {
     /// element at a time: nothing is copied before it is known to be a domain name, a string
     /// that is not a DNS name is left out, and a list with more elements than the service reads
     /// is not a list.
-    fn in_value(raw: &str) -> Option<Self> {
+    ///
+    /// The size limit is on the array, the same limit the core puts on a list it stores, with a
+    /// small allowance for the port's wrapper: what a publisher may write is what a reader reads.
+    fn in_value(raw: &str, max_bytes: usize) -> Option<Self> {
+        if raw.len() > max_bytes.saturating_add(WRAPPER_LIMIT) {
+            return None;
+        }
         let raw = raw.trim_start();
         let (updated_at, array) = if raw.starts_with('[') {
             (None, raw)
@@ -60,6 +66,9 @@ impl Published {
         } else {
             return None;
         };
+        if array.trim().len() > max_bytes {
+            return None;
+        }
         let (domains, _) = Domains::parse_json_counting(array.as_bytes()).ok()?;
         Some(Self {
             updated_at,
@@ -133,6 +142,10 @@ fn lock_key(config: &DisposableDomainsConfig) -> String {
     format!("{}:lock", config.cache_key)
 }
 
+/// How many bytes more than its list a cached value may take: the port's own value wraps the
+/// list as `{"updated_at": <date>,"domains": <list>}`.
+const WRAPPER_LIMIT: usize = 256;
+
 /// How long a publication lock lasts, in case the process that took it stops before releasing it.
 const LOCK_TTL: Duration = Duration::from_secs(30);
 /// How often a writer that waits for the lock looks again.
@@ -157,8 +170,8 @@ async fn raw(repository: &Repository, key: &str) -> laravel::Result<Option<Box<R
     }
 }
 
-/// Reads the list, or `None` when there is none or the value is not a list. A value larger than
-/// `max_bytes` is not read as a list.
+/// Reads the list, or `None` when there is none or the value is not a list. A list larger than
+/// [`DisposableDomainsConfig::fetch_max_bytes`] is not read as a list.
 pub(crate) async fn read(
     repository: &Repository,
     config: &DisposableDomainsConfig,
@@ -166,10 +179,7 @@ pub(crate) async fn read(
     let Some(raw) = raw(repository, &config.cache_key).await? else {
         return Ok(None);
     };
-    let text = raw.get();
-    Ok((text.len() <= config.fetch_max_bytes)
-        .then(|| Published::in_value(text))
-        .flatten())
+    Ok(Published::in_value(raw.get(), config.fetch_max_bytes))
 }
 
 /// Reads the stamp. A value that is not a stamp is [`Maybe::Invalid`], not an error: a reader
@@ -214,38 +224,53 @@ async fn under_lock<T>(
     Ok(Some(result?))
 }
 
+/// What a publication to the cache did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Publication {
+    /// The list was written with its stamp.
+    Written,
+    /// The cache already held a list that is as new, so nothing was written.
+    AlreadyCurrent,
+    /// Another process held the publication lock for longer than the caller waited.
+    Contended,
+}
+
 /// Puts `published` in the cache when the cache holds no list that is as new, for
-/// [`DisposableDomainsConfig::cache_ttl`]. The list goes first, then its stamp, so a reader that
-/// sees the stamp finds the list. Returns whether the list was written: `false` when the cache
-/// already holds a list that is as new (a stamp that list lost is put back), and when another
-/// process holds the lock for longer than `wait`.
+/// [`DisposableDomainsConfig::cache_ttl`]. The stamp goes first, then the list, both under the
+/// publication lock: a publication that stops halfway leaves a stamp ahead of its list, which
+/// every reader that it could mislead detects, never a newer list behind an older stamp. What
+/// the cache holds is judged by the stamp and by the list, whichever is newer.
 pub(crate) async fn publish_if_newer(
     repository: &Repository,
     config: &DisposableDomainsConfig,
     published: &Published,
     wait: Duration,
-) -> laravel::Result<bool> {
-    let written = under_lock(repository, config, wait, async {
-        // Without a stamp, the list itself says what the cache holds.
-        let (cached, unstamped) = match stamp(repository, config).await? {
-            Maybe::There(stamp) => (Some(stamp.updated_at), None),
-            _ => match read(repository, config).await? {
-                Some(cached) => (Some(cached.stamp_date()), Some(cached)),
-                None => (None, None),
-            },
+) -> laravel::Result<Publication> {
+    let outcome = under_lock(repository, config, wait, async {
+        let stamp_date = match stamp(repository, config).await? {
+            Maybe::There(stamp) => Some(stamp.updated_at),
+            _ => None,
         };
-        if cached.is_some_and(|date| date >= published.stamp_date()) {
-            // Nothing older than what is there is written; the list that is there gets its stamp back.
-            if let Some(cached) = unstamped {
-                put_stamp(repository, config, &cached).await?;
+        let cached = read(repository, config).await?;
+        let newest = stamp_date
+            .into_iter()
+            .chain(cached.as_ref().map(Published::stamp_date))
+            .max();
+        if newest.is_some_and(|date| date >= published.stamp_date()) {
+            // Nothing older than what is there is written. A list whose stamp is missing or
+            // behind it gets its stamp back.
+            if let Some(cached) = &cached
+                && stamp_date != Some(cached.stamp_date())
+            {
+                put_stamp(repository, config, cached).await?;
             }
-            return Ok(false);
+            return Ok(Publication::AlreadyCurrent);
         }
         write(repository, config, published).await?;
-        Ok(true)
+        Ok(Publication::Written)
     })
     .await?;
-    Ok(written.unwrap_or(false))
+    Ok(outcome.unwrap_or(Publication::Contended))
 }
 
 /// Forgets the list and its stamp when the publication still looks as the reader saw it. Returns
@@ -300,20 +325,20 @@ pub(crate) async fn forget_stamp(
     Ok(())
 }
 
-/// Stores the list and its stamp.
+/// Stores the stamp, then the list.
 async fn write(
     repository: &Repository,
     config: &DisposableDomainsConfig,
     published: &Published,
 ) -> laravel::Result<()> {
+    put_stamp(repository, config, published).await?;
     repository
         .put(
             &config.cache_key,
             published,
             ExactDuration::from(config.cache_ttl),
         )
-        .await?;
-    put_stamp(repository, config, published).await
+        .await
 }
 
 async fn put_stamp(
@@ -348,7 +373,7 @@ mod tests {
 
     /// The list in a cached value, with its names sorted so that two lists compare.
     fn read(raw: &serde_json::Value) -> Option<Published> {
-        let mut published = Published::in_value(&raw.to_string())?;
+        let mut published = Published::in_value(&raw.to_string(), usize::MAX)?;
         published.domains.sort();
         Some(published)
     }
@@ -408,5 +433,20 @@ mod tests {
         assert!(read(&json!([long])).is_none());
         let too_long = json!((0..=MAX_ENTRIES).map(|i| i.to_string()).collect::<Vec<String>>());
         assert!(read(&too_long).is_none());
+    }
+
+    #[test]
+    fn the_size_limit_is_on_the_list_alone() {
+        // The limit that admits `["a.example"]` admits it with and without the port's wrapper.
+        let list = json!(["a.example"]).to_string();
+        assert_eq!(list.len(), 13);
+        assert!(Published::in_value(&list, 13).is_some());
+        assert!(Published::in_value(&list, 12).is_none());
+        let wrapped = json!({ "updated_at": 1_796_105_642_000_i64, "domains": ["a.example"] }).to_string();
+        assert!(Published::in_value(&wrapped, 13).is_some());
+        assert!(Published::in_value(&wrapped, 12).is_none());
+        // A value far larger than any wrapper explains is not parsed at all.
+        let huge = json!({ "domains": ["a.example"], "padding": "x".repeat(10_000) }).to_string();
+        assert!(Published::in_value(&huge, 13).is_none());
     }
 }

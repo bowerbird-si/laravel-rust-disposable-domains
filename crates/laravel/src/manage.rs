@@ -29,15 +29,19 @@ pub async fn domains() -> laravel::Result<Inject<DisposableDomains>> {
 /// Loads the list again the way the application does when it starts: the storage file's list, or
 /// else the bundled list, and then a newer list from the cache. PHP's `bootstrap()`. Returns where
 /// the list in effect comes from.
+///
+/// A newer list is taken from the cache even when the storage file cannot be read; that error is
+/// returned afterwards, and the list in effect stays.
 pub async fn reload() -> laravel::Result<ListSource> {
     let domains = domains().await?;
-    domains.reload()?;
+    let stored = domains.reload();
     let config = laravel::config().section::<DisposableDomainsConfig>().clone();
     if config.cache_enabled
         && let Err(error) = crate::provider::adopt_from_cache(&domains).await
     {
         tracing::warn!(%error, "the disposable domain list could not be read from the cache");
     }
+    stored?;
     Ok(domains.list_source())
 }
 
@@ -62,32 +66,42 @@ pub async fn flush_cache() -> laravel::Result<()> {
 }
 
 /// How long a publication waits for another writer to the cache to finish.
-pub(crate) const PUBLISH_WAIT: Duration = Duration::from_secs(5);
+pub(crate) const PUBLISH_WAIT: Duration = Duration::from_secs(2);
+
+/// The error when another process held the cache for longer than a publication waited.
+pub(crate) fn contended() -> laravel::Error {
+    laravel::Error::msg(format!(
+        "another process held the cache for longer than {PUBLISH_WAIT:?}; nothing was written"
+    ))
+}
 
 /// Stores `list` in the application's cache with the current time, as `disposable:update` does,
 /// so every process that shares the store uses it at its next reload. PHP's `saveToCache($domains)`.
 /// An empty set stores nothing, as in PHP, and with the cache off (`DISPOSABLE_EMAIL_CACHE=false`)
-/// nothing is stored. The list must be one the service accepts: at least
+/// nothing is checked or stored. The list must be one the service accepts: at least
 /// `DISPOSABLE_EMAIL_MIN_DOMAINS` domain names, and no more than `DISPOSABLE_EMAIL_FETCH_MAX_BYTES`
 /// stored. It is not stored when the cache already holds a list that is as new.
 pub async fn publish(list: Domains) -> laravel::Result<()> {
     if list.is_empty() {
         return Ok(());
     }
-    domains().await?.check_list(&list)?;
     let config = laravel::config().section::<DisposableDomainsConfig>().clone();
     if !config.cache_enabled {
         return Ok(());
     }
+    domains().await?.check_list(&list)?;
     let repository = cache::repository(&config).await?;
-    cache::publish_if_newer(
+    match cache::publish_if_newer(
         &repository,
         &config,
         &cache::published(&list, now()),
         PUBLISH_WAIT,
     )
-    .await?;
-    Ok(())
+    .await?
+    {
+        cache::Publication::Contended => Err(contended()),
+        _ => Ok(()),
+    }
 }
 
 /// The cache key of the list: PHP's `getCacheKey()`. It is the `DISPOSABLE_EMAIL_CACHE_KEY`

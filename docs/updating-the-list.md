@@ -84,14 +84,20 @@ Servers that share a cache store, such as Redis or the database, share the list 
 A server whose storage file is newer than the cached list, as after a failed step 4, puts its list in
 the cache at its next reload. So the cache heals itself, and the newest list everywhere is the one in
 effect. Nothing is ever written over a list that is as new, and writers hold a lock of the cache store
-while they write the list and its stamp, so that no reader meets one list with the other's stamp. A
-cache store without locks cannot keep two writers apart: there, a publication that lands between a
-writer's last look and its write can be overwritten by an older list, until the next server that has
-the newer list stored puts it back.
+while they write the stamp and then the list, so that no reader meets one list with the other's stamp.
+A publication that stops halfway leaves a stamp ahead of its list, which the next look forgets and
+repairs; it never leaves a newer list behind an older stamp. A cache store without locks cannot keep
+two writers apart: there, two writers can still interleave, and the next server that has the newer
+list stored puts it back.
 
-A list that is not a list, a stamp without its list, and a list the service refuses (too small, or
-dated more than a day ahead) are forgotten, and the next look fills the cache from the storage file.
-A list without its stamp is kept: a server that finds it newer than its own list takes it.
+A publication that cannot get the lock within two seconds is not written: `disposable:update` then
+says that the cache was not refreshed and exits with status 1, and `publish()` returns an error. A
+background repair tries again at its next reload.
+
+A list that is not a list, a stamp without its list, a list older than its stamp, and a list the
+service refuses (too small, or dated more than a day ahead) are forgotten, and the next look fills
+the cache from the storage file. A list without its stamp is kept: a server that finds it newer than
+its own list takes it.
 
 `flush_cache()` is forgotten the same way: a server whose list comes from the storage file puts that
 list back at its next reload, as PHP's `bootstrap()` does. After `flush_storage()` it does not, since

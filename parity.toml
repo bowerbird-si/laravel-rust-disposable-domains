@@ -327,6 +327,7 @@ upstream = "DisposableDomains::bootstrap(): the cached list, else the storage fi
 status = "diverged"
 reason = "`reload()` loads the storage file, else the bundled list, whatever their dates, and then takes a cached list only when it is newer; PHP always prefers the cache. A storage file that is not a list is an error and the list in effect stays, where PHP flushes the cache and throws a `TypeError`. A list with fewer domain names than `DISPOSABLE_EMAIL_MIN_DOMAINS` is refused."
 tests = [
+  "crates/laravel/tests/service.rs::reload_takes_a_newer_cached_list_even_when_the_storage_file_cannot_be_read",
   "crates/core/tests/service.rs::reload_loads_the_storage_file_whatever_the_dates",
   "crates/laravel/tests/service.rs::the_storage_and_cache_helpers_do_what_phps_methods_do",
   "crates/laravel/tests/conformance.rs::storage_and_cache_match_php_except_where_the_port_differs_on_purpose",
@@ -401,6 +402,7 @@ upstream = "DisposableDomains::saveToStorage(array $domains)"
 status = "diverged"
 reason = "The file is written atomically (a temporary file in the same directory, then a rename, with the directory created) and the stored list becomes current at once, whatever its date. A list with fewer domain names than the minimum is refused and nothing is written. The cache is not evicted here: a cached list older than the stored one is never used, and `flush_cache()` is separate. PHP writes the file in place, keeps the previous list until `bootstrap()` runs, and forgets the cached list."
 tests = [
+  "crates/core/src/list.rs::reads_strings_written_with_escapes",
   "crates/core/tests/service.rs::a_stored_list_keeps_its_date_on_disk",
   "crates/core/tests/service.rs::no_list_is_ever_empty_however_the_service_is_built",
   "crates/core/src/storage.rs::a_replaced_file_keeps_its_permissions_and_a_new_one_gets_phps",
@@ -448,6 +450,8 @@ upstream = "getFromCache(): a cached non-empty array is used as the list"
 status = "diverged"
 reason = "The cached list is used when it is newer than the list loaded from the storage file or the bundled list, and while the application runs only when it is strictly newer than the list in effect; PHP always prefers the cache. It is stored with the time it was updated, in milliseconds. A bare list, as PHP's cache holds, has no date and is used only when nothing else is loaded. A list with fewer domain names than the minimum, or one dated more than a day ahead of the clock, is refused. The whitelist is applied to it, where PHP skips the whitelist for a cached list."
 tests = [
+  "crates/laravel/tests/service.rs::an_undated_list_from_the_cache_is_replaced_by_a_dated_publication",
+  "crates/laravel/tests/service.rs::a_list_the_size_limit_admits_is_read_back",
   "crates/laravel/tests/service.rs::an_update_never_replaces_a_newer_cached_list",
   "crates/laravel/tests/service.rs::a_stamp_that_is_not_a_stamp_is_forgotten_and_does_not_stop_the_repair",
   "crates/laravel/tests/service.rs::a_list_the_service_refuses_is_forgotten_and_the_stored_list_is_published",
@@ -468,6 +472,9 @@ upstream = "DisposableDomains::saveToCache(?array $domains = null), stored forev
 status = "diverged"
 reason = "`publish` stores the list with the time it was updated, for `DISPOSABLE_EMAIL_CACHE_TTL` (a year): the framework's cache has no entry that never expires, as PHP's `forever`. An empty set stores nothing, and with the cache off nothing is stored, as in PHP."
 tests = [
+  "crates/laravel/tests/service.rs::a_newer_list_behind_an_older_stamp_is_never_written_over",
+  "crates/laravel/tests/service.rs::a_publication_that_cannot_get_the_cache_lock_is_an_error",
+  "crates/laravel/tests/service.rs::with_the_cache_off_publish_checks_nothing",
   "crates/laravel/tests/service.rs::publish_refuses_a_list_the_service_does_not_accept_and_never_replaces_a_newer_list",
   "crates/laravel/tests/service.rs::an_update_never_replaces_a_newer_cached_list",
   "crates/laravel/tests/service.rs::the_storage_and_cache_helpers_do_what_phps_methods_do",
@@ -492,6 +499,7 @@ upstream = "A string or empty cache value is flushed and the list is loaded from
 status = "diverged"
 reason = "A cached value that is not a list is forgotten and the list is loaded from the storage file or the bundled list, as in PHP. PHP then stores that list back into the cache at once; the port does so at its next reload, and only from the storage file."
 tests = [
+  "crates/laravel/tests/service.rs::reload_takes_a_newer_cached_list_even_when_the_storage_file_cannot_be_read",
   "crates/laravel/tests/service.rs::a_stamp_that_is_not_a_stamp_is_forgotten_and_does_not_stop_the_repair",
   "crates/laravel/tests/service.rs::a_list_the_service_refuses_is_forgotten_and_the_stored_list_is_published",
   "crates/laravel/tests/service.rs::an_older_cached_list_loses_and_a_value_that_is_no_list_is_forgotten",

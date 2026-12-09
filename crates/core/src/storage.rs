@@ -258,9 +258,16 @@ fn read_error(path: &Path, source: io::Error) -> StorageError {
 
 /// Replaces the file's content with `bytes`, atomically: readers see the old content or the new
 /// one, never a half-written file. The new file gets `modified` as its modification time, when
-/// given: the date of the list, so that a reader of the file dates it the same as its writer.
-/// Where the file system refuses, the time of the write stays.
-pub(crate) fn write(path: &Path, bytes: &[u8], modified: Option<SystemTime>) -> Result<(), StorageError> {
+/// given: the date of the list, so that a reader of the file dates it the same as its writer. The
+/// date is set before the file bears its name, so no reader meets the list under another date; a
+/// file system that refuses the date refuses the write.
+///
+/// Returns what the file is now, read from the file this call wrote.
+pub(crate) fn write(
+    path: &Path,
+    bytes: &[u8],
+    modified: Option<SystemTime>,
+) -> Result<FileState, StorageError> {
     let first = TEMP_COUNTER.fetch_add(TEMP_ATTEMPTS, Ordering::Relaxed);
     write_from(path, bytes, modified, first)
 }
@@ -271,7 +278,7 @@ fn write_from(
     bytes: &[u8],
     modified: Option<SystemTime>,
     first: u64,
-) -> Result<(), StorageError> {
+) -> Result<FileState, StorageError> {
     let write_error = |source| StorageError::Write {
         path: path.to_path_buf(),
         source,
@@ -288,27 +295,33 @@ fn write_from(
     // A temporary file that an earlier run left behind is in the way of one number only.
     for counter in first..first + TEMP_ATTEMPTS {
         let temporary = directory.join(format!(".{name}.{}.{counter}.tmp", std::process::id()));
-        let written = match write_temporary(&temporary, path, bytes) {
+        let file = match write_temporary(&temporary, path, bytes) {
             // A temporary file that exists is another call's, so it stays. Nothing was created.
             Err(error) if error.kind() == io::ErrorKind::AlreadyExists => continue,
-            // Nothing was created, so there is nothing to remove.
             Err(source) => return Err(write_error(source)),
             // From here on the temporary file is this call's.
             Ok(file) => file,
         };
-        drop(written);
-        if let Err(source) = fs::rename(&temporary, path) {
-            // Leave no temporary file behind.
-            drop(fs::remove_file(&temporary));
-            return Err(write_error(source));
+        let written = (|| {
+            if let Some(modified) = modified {
+                file.set_modified(modified)?;
+            }
+            let metadata = file.metadata()?;
+            fs::rename(&temporary, path)?;
+            Ok(metadata)
+        })();
+        match written {
+            Ok(metadata) => {
+                // Make the rename itself durable where the platform supports syncing a directory.
+                drop(File::open(directory).and_then(|directory| directory.sync_all()));
+                return Ok(FileState::Present(metadata.modified().ok(), metadata.len()));
+            }
+            Err(source) => {
+                // Leave no temporary file behind, only the one this call created.
+                drop(fs::remove_file(&temporary));
+                return Err(write_error(source));
+            }
         }
-        if let Some(modified) = modified {
-            drop(File::open(path).and_then(|file| file.set_modified(modified)));
-        }
-
-        // Make the rename itself durable where the platform supports syncing a directory.
-        drop(File::open(directory).and_then(|directory| directory.sync_all()));
-        return Ok(());
     }
     Err(write_error(io::Error::new(
         io::ErrorKind::AlreadyExists,
@@ -318,7 +331,7 @@ fn write_from(
 
 /// Writes `bytes` to a new temporary file next to `path`, and returns the file, synced. A file
 /// that exists keeps its permissions, as writing it in place would. A new one gets what
-/// `file_put_contents` gets in PHP.
+/// `file_put_contents` gets in PHP. A file that could not be written completely is removed.
 fn write_temporary(temporary: &Path, path: &Path, bytes: &[u8]) -> io::Result<File> {
     let mut options = OpenOptions::new();
     options.write(true).create_new(true);
@@ -332,11 +345,13 @@ fn write_temporary(temporary: &Path, path: &Path, bytes: &[u8]) -> io::Result<Fi
             .unwrap_or(0o666);
         options.mode(mode);
     }
-    let mut file = options.open(temporary)?;
     #[cfg(not(unix))]
     let _ = path;
-    file.write_all(bytes)?;
-    file.sync_all()?;
+    let mut file = options.open(temporary)?;
+    if let Err(error) = file.write_all(bytes).and_then(|()| file.sync_all()) {
+        drop(fs::remove_file(temporary));
+        return Err(error);
+    }
     Ok(file)
 }
 

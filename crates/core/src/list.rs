@@ -237,9 +237,9 @@ impl<'de> Visitor<'de> for ElementsSeed<'_> {
                     return Err(A::Error::custom("too many entries"));
                 }
                 // The element is valid JSON, so reading it as a string only fails when it is not
-                // one.
-                Ok(Some(raw)) => match serde_json::from_str::<&'de str>(raw.get()) {
-                    Ok(text) => match normalize_borrowed(text) {
+                // one. A string written with escapes is owned for a moment; any other is borrowed.
+                Ok(Some(raw)) => match serde_json::from_str::<Cow<'de, str>>(raw.get()) {
+                    Ok(text) => match normalize_borrowed(&text) {
                         Some(Cow::Borrowed(name)) => {
                             self.0.set.insert(name.into());
                         }
@@ -311,6 +311,17 @@ mod tests {
         assert_eq!(invalid, 1);
         assert!(domains.contains("a.example"));
         assert!(domains.contains("b.example"));
+    }
+
+    #[test]
+    fn reads_strings_written_with_escapes() {
+        // JSON may write a name with escapes; the element is read as any other string.
+        let backslash = '\\';
+        let json = format!(r#"["{backslash}u0061.example", "b{backslash}t.example"]"#);
+        let (domains, invalid) = Domains::parse_json_counting(json.as_bytes()).unwrap();
+        assert_eq!((domains.len(), invalid), (1, 1));
+        assert!(domains.contains("a.example"));
+        assert!(!domains.contains("b.example"));
     }
 
     #[test]

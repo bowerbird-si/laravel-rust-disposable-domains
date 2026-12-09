@@ -73,17 +73,17 @@ async fn take_from_cache(
         stamp = Maybe::Missing;
     }
     let active = current.updated_at();
-    let nothing_loaded = matches!(current.source(), ListSource::Empty);
-    // The date of a publication that promises a newer list than the one in effect.
+    // The date of a publication that promises a newer list than the one in effect. A list
+    // without a date, which did not come from code, is replaced by any dated publication.
     let promised = match (&stamp, active) {
         (Maybe::There(stamp), Some(active)) if stamp.updated_at > active => Some(stamp.updated_at),
-        (Maybe::There(stamp), None) if nothing_loaded => Some(stamp.updated_at),
+        (Maybe::There(stamp), None) => Some(stamp.updated_at),
         _ => None,
     };
     let Some(promised) = promised else {
         // The stamp promises nothing newer. When the cache is behind the list in effect, or has
-        // no stamp, a list may still be there that is newer than its stamp says, as after a
-        // publication whose stamp was not written: it is taken.
+        // no stamp, a list may still be there that is newer than its stamp says, as on a store
+        // without locks: it is taken.
         let behind = match &stamp {
             Maybe::There(stamp) => active.is_some_and(|active| stamp.updated_at < active),
             Maybe::Missing | Maybe::Invalid => true,
@@ -91,7 +91,7 @@ async fn take_from_cache(
         if behind && let Some(published) = cache::read(&repository, config).await? {
             let newer = match (published.updated_at, active) {
                 (Some(date), Some(active)) => date > active,
-                (Some(_), None) => nothing_loaded,
+                (Some(_), None) => true,
                 (None, _) => false,
             };
             if newer {
@@ -103,7 +103,9 @@ async fn take_from_cache(
         let stored = matches!(current.source(), ListSource::Storage(_)) && domains.storage_file_exists();
         if behind && stored {
             let published = cache::published(current.domains(), active.unwrap_or_default());
-            if cache::publish_if_newer(&repository, config, &published, Duration::ZERO).await? {
+            if cache::publish_if_newer(&repository, config, &published, Duration::ZERO).await?
+                == cache::Publication::Written
+            {
                 tracing::info!(
                     "the cache held no disposable domain list as new as the one in storage; publishing it"
                 );

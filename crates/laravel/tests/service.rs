@@ -642,3 +642,137 @@ async fn an_update_never_replaces_a_newer_cached_list() {
     })
     .await;
 }
+
+#[laravel::test]
+async fn a_list_the_size_limit_admits_is_read_back() {
+    let scratch = Scratch::new();
+    // The limit that admits `["a.example"]` exactly, stored or cached.
+    let app = common::configure(&scratch, DisposableDomainsServiceProvider::new())
+        .with_envs([("DISPOSABLE_EMAIL_FETCH_MAX_BYTES", "13".to_owned())])
+        .create();
+    app.scope(|| async {
+        publish(Domains::new(["a.example"])).await.unwrap();
+        let domains = service(&app).await;
+        let now = laravel::now().timestamp().as_millisecond();
+        domains
+            .replace(ListSnapshot::new(
+                Domains::new(["old.example"]),
+                Some(now - 60_000),
+                ListSource::Cache,
+            ))
+            .unwrap();
+        refresh(&domains, app.config().section::<DisposableDomainsConfig>())
+            .await
+            .unwrap();
+        assert!(domains.is_disposable("someone@a.example"));
+    })
+    .await;
+}
+
+#[laravel::test]
+async fn with_the_cache_off_publish_checks_nothing() {
+    let scratch = Scratch::new();
+    let app = common::configure(&scratch, DisposableDomainsServiceProvider::new())
+        .with_envs([
+            ("DISPOSABLE_EMAIL_CACHE", "false".to_owned()),
+            ("DISPOSABLE_EMAIL_MIN_DOMAINS", "2".to_owned()),
+        ])
+        .create();
+    app.scope(|| async {
+        // As in PHP: with no cache there is nothing to check or to store.
+        publish(Domains::new(["only.example"])).await.unwrap();
+        assert_eq!(cached(KEY).await, None);
+    })
+    .await;
+}
+
+#[laravel::test]
+async fn an_undated_list_from_the_cache_is_replaced_by_a_dated_publication() {
+    let scratch = Scratch::new();
+    let app = application(&scratch);
+    app.scope(|| async {
+        let domains = service(&app).await;
+        // What a worker that started from PHP's bare cache array holds.
+        domains
+            .replace(ListSnapshot::new(
+                Domains::new(["old.example"]),
+                None,
+                ListSource::Cache,
+            ))
+            .unwrap();
+        cached_list(
+            laravel::now().timestamp().as_millisecond(),
+            &["published.example"],
+        )
+        .await;
+        refresh(&domains, app.config().section::<DisposableDomainsConfig>())
+            .await
+            .unwrap();
+        assert_eq!(domains.list_source(), ListSource::Cache);
+        assert!(domains.is_disposable("someone@published.example"));
+        assert!(!domains.is_disposable("someone@old.example"));
+    })
+    .await;
+}
+
+#[laravel::test]
+async fn a_newer_list_behind_an_older_stamp_is_never_written_over() {
+    let scratch = Scratch::new();
+    let app = application(&scratch);
+    app.scope(|| async {
+        let now = laravel::now().timestamp().as_millisecond();
+        // A publication whose list was written and whose stamp was not: the list is ahead of
+        // its stamp.
+        laravel::cache::put(
+            KEY,
+            json!({ "updated_at": now + 7_200_000, "domains": ["ahead.example"] }),
+            DAY,
+        )
+        .await
+        .unwrap();
+        stamp(now - 3_600_000, 1).await;
+
+        publish(Domains::new(["mine.example"])).await.unwrap();
+
+        assert_eq!(cached(KEY).await.unwrap()["domains"], json!(["ahead.example"]));
+        // The stamp is put back for the list that is there.
+        assert_eq!(cached(STAMP).await.unwrap()["updated_at"], json!(now + 7_200_000));
+    })
+    .await;
+}
+
+#[laravel::test]
+async fn a_publication_that_cannot_get_the_cache_lock_is_an_error() {
+    use laravel::time::ToSpan;
+
+    let scratch = Scratch::new();
+    let app = application(&scratch);
+    app.scope(|| async {
+        let lock = laravel::cache::lock(&format!("{KEY}:lock"), 30.seconds()).unwrap();
+        assert!(lock.acquire().await.unwrap());
+
+        let error = publish(Domains::new(["mine.example"]))
+            .await
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("held the cache"), "{error}");
+        assert_eq!(cached(KEY).await, None);
+        lock.release().await.unwrap();
+    })
+    .await;
+}
+
+#[laravel::test]
+async fn reload_takes_a_newer_cached_list_even_when_the_storage_file_cannot_be_read() {
+    let scratch = Scratch::new();
+    let app = application(&scratch);
+    app.scope(|| async {
+        fs::write(scratch.storage(), "not json").unwrap();
+        cached_list(laravel::now().timestamp().as_millisecond(), &["cached.example"]).await;
+
+        let error = reload().await.unwrap_err().to_string();
+        assert!(error.contains("does not hold a domain list"), "{error}");
+        assert!(service(&app).await.is_disposable("someone@cached.example"));
+    })
+    .await;
+}
