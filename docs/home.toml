@@ -1,6 +1,6 @@
 tagline = "Disposable email domain validation for Laravel for Rust, ported from propaganistas/laravel-disposable-email"
 lead = "Rejects email addresses on disposable email services with a domain list that ships with the package and that disposable:update refreshes without a new release. It keeps the PHP package's settings, rule and command, closes three ways a listed domain passes its rule, and is tested against fixtures the PHP package generates."
-install = "cargo add laravel-rust-disposable-domains --git https://github.com/bowerbird-si/laravel-rust-disposable-domains"
+install = "cargo add laravel-rust-disposable-domains"
 
 [[feature]]
 title = "The list ships with the package"
