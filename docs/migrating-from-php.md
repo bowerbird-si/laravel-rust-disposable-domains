@@ -1,6 +1,6 @@
 # Migrating from PHP
 
-This page lists each call of propaganistas/laravel-disposable-email and its equivalent in laravel-rust-disposable-domains, for an application that moves from PHP.
+Maps every call of propaganistas/laravel-disposable-email to its equivalent in laravel-rust-disposable-domains when moving an application from PHP.
 
 The port follows PHP 3.0.1. Where it does something else on purpose, the table says so, and the README's
 "Differences from PHP" gives the reason.
@@ -30,6 +30,39 @@ The port follows PHP 3.0.1. Where it does something else on purpose, the table s
 See [Configuration](configuration.md) for defaults and for the settings the port adds.
 
 ## Validation
+
+Side by side, a PHP form validation rule and service check translate directly to a Rust input struct and injected service:
+
+```php
+// PHP (propaganistas/laravel-disposable-email)
+$request->validate([
+    'email' => ['required', 'email', 'indisposable'],
+    'work_email' => ['nullable', 'email', 'indisposable:mx'],
+]);
+
+if (DisposableDomains::isDisposable($address)) {
+    // reject
+}
+```
+
+```rust
+// Rust (laravel-rust-disposable-domains)
+use laravel::container::Inject;
+use laravel_rust_disposable_domains::{DisposableDomains, Indisposable};
+
+#[laravel::input]
+#[validate(anyone)]
+struct Signup {
+    #[validate(required, email, Indisposable::new())]
+    email: String,
+    #[validate(email, Indisposable::with_mx())]
+    work_email: Option<String>,
+}
+
+async fn check(address: &str, domains: Inject<DisposableDomains>) -> bool {
+    domains.is_disposable(address)
+}
+```
 
 | PHP | Rust |
 | --- | --- |

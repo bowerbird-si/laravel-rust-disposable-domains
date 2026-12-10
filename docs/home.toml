@@ -28,7 +28,7 @@ text = "The guide maps every call of propaganistas/laravel-disposable-email to i
 
 [[example]]
 title = "Reject disposable addresses at sign-up"
-text = "Register the provider and put the rule on the field."
+text = "Register the provider and put the rule on the field, with optional MX inspection."
 lang = "rust"
 code = '''
 use laravel_rust_disposable_domains::Indisposable;
@@ -38,5 +38,37 @@ use laravel_rust_disposable_domains::Indisposable;
 struct Signup {
     #[validate(required, email, Indisposable::new())]
     email: String,
+    #[validate(email, Indisposable::with_mx())]
+    work_email: Option<String>,
 }
+'''
+
+[[example]]
+title = "Check domains through the injected service"
+text = "Resolve `DisposableDomains` in any handler, job or command to inspect addresses or domains directly."
+lang = "rust"
+code = '''
+use laravel::container::Inject;
+use laravel_rust_disposable_domains::DisposableDomains;
+
+async fn is_blocked(address: &str, domains: Inject<DisposableDomains>) -> bool {
+    domains.is_disposable(address)
+}
+'''
+
+[[example]]
+title = "Without Laravel"
+text = "Use the framework-free core crate with custom whitelists, blacklists and subdomain rules."
+lang = "rust"
+code = '''
+use laravel_rust_disposable_domains_core::{DisposableDomains, Domains};
+
+let service = DisposableDomains::builder()
+    .whitelist(["mail.example.org"])
+    .include_subdomains(true)
+    .domains(Domains::new(["yopmail.com", "mail.example.org"]))
+    .build()?;
+
+assert!(service.is_disposable_domain("sub.yopmail.com"));
+assert!(!service.is_disposable_domain("sub.mail.example.org"));
 '''
