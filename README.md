@@ -12,7 +12,7 @@ Add the crate:
 
 ```toml
 [dependencies]
-laravel-rust-disposable-domains = "0.1"
+laravel-rust-disposable-domains = "0.2"
 ```
 
 Register the service provider and put the rule on a field. This is the program in
@@ -245,7 +245,7 @@ The port adds `DISPOSABLE_EMAIL_BLACKLIST`, `DISPOSABLE_EMAIL_CACHE_TTL` (in min
 | Crate | Framework | Lowest supported | Latest tested | MSRV |
 | --- | --- | --- | --- | --- |
 | `laravel-rust-disposable-domains-core` | none | — | — | 1.99 |
-| `laravel-rust-disposable-domains` | `laravel-rust` 0.2 | 0.2.0 | 0.2.0 | 1.99 |
+| `laravel-rust-disposable-domains` | `laravel-rust` 0.3 | 0.3.0 | 0.3.0 | 1.99 |
 <!-- /kit:compatibility -->
 
 <!-- kit:counts -->

@@ -2,8 +2,8 @@
 # `kit upgrade` updates [kit]; the rest is yours. Reference: the kit's README.
 
 [kit]
-version = "0.3.15"
-commit = "da328b9971d74365c58e68d57d2918d750ba0f5a"
+version = "0.3.19"
+commit = "23086d6ac61598f9590b1d93d0cfd0ee86e18a1d"
 
 [package]
 name = "laravel-rust-disposable-domains"

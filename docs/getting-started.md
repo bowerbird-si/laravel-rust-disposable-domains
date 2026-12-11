@@ -4,11 +4,11 @@ This page shows how to add laravel-rust-disposable-domains to a Laravel for Rust
 
 ## Install
 
-Add the crate:
+Use Rust 1.99 or newer and Laravel for Rust 0.3. Add the crate:
 
 ```toml
 [dependencies]
-laravel-rust-disposable-domains = "0.1"
+laravel-rust-disposable-domains = "0.2"
 ```
 
 ## Register the provider

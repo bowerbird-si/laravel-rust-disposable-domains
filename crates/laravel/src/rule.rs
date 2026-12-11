@@ -1,7 +1,7 @@
 //! The validation rule. PHP: `Propaganistas\LaravelDisposableEmail\Validation\Indisposable`, the
 //! `indisposable` string rule and its `mx` parameter.
 
-use laravel::validation::{Field, Message, Rule, RuleError, ValidationRule};
+use laravel::validation::{Field, Rule, RuleError, ValidationRule};
 
 use laravel_rust_disposable_domains_core::{
     DisposableDomains, MAX_DOMAIN_INPUT, email_domain, normalize_domain,
@@ -98,6 +98,9 @@ impl From<Indisposable> for Rule {
     }
 }
 
+// Match the framework's email rule for the stricter length and DNS-name checks below.
+const INVALID_EMAIL: &str = "The :attribute field must be a valid email address.";
+
 impl ValidationRule for Indisposable {
     async fn validate(&self, field: &Field<'_>) -> Result<(), RuleError> {
         // A value too long to hold a name the service can read is no email address, and is
@@ -105,7 +108,7 @@ impl ValidationRule for Indisposable {
         // `@`, and the domain.
         let text = field.value.and_then(|value| value.as_str());
         if text.is_some_and(|value| value.len() > MAX_DOMAIN_INPUT + 65) {
-            return Err(field.reject(Message::rule("email")));
+            return Err(field.reject(INVALID_EMAIL));
         }
         // PHP runs Laravel's `email` rule first and shows its message.
         Rule::email().validate(field).await?;
@@ -113,7 +116,7 @@ impl ValidationRule for Indisposable {
             return Ok(());
         };
         if !email_domain(value).is_some_and(|domain| normalize_domain(domain).is_some()) {
-            return Err(field.reject(Message::rule("email")));
+            return Err(field.reject(INVALID_EMAIL));
         }
         let domains = laravel::resolve::<DisposableDomains>().await?;
         let disposable = if self.inspect_mx_records {
