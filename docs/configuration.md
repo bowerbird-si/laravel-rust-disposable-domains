@@ -106,7 +106,10 @@ The longest time one fetch may take, body included, in seconds. Default: `30`. Z
 ### `DISPOSABLE_EMAIL_FETCH_MAX_BYTES`
 
 The greatest size of a fetched list, in bytes. Default: 16 MiB. The same limit applies to the storage
-file and to the merged list an update stores. Zero is refused.
+file, to the merged list an update stores, and to the JSON array inside a cached value. The cache
+repository returns the whole value in memory. The package checks its size before parsing the list:
+a cached value larger than this setting plus 256 bytes for its metadata wrapper is skipped. The
+separate cache stamp has no byte limit of its own. Zero is refused.
 
 ### `DISPOSABLE_EMAIL_MIN_DOMAINS`
 

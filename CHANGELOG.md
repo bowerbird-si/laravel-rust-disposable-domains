@@ -6,6 +6,15 @@ versioning rules: while the version is `0.x`, a minor release may break, a patch
 
 ## [Unreleased]
 
+## [0.2.1] - 2026-12-12
+
+### Fixed
+
+- Reject an email domain over 4 KiB before the framework runs IDNA, with the same email validation message.
+- Verify that failed updates preserve the active list, the packaged crate includes the bundled list
+  and licence, and the HTTP fetcher rejects redirects, stalled bodies and broken streams.
+- Clarify the cache read limits, concurrent writes on stores without locks, and how `reload()` selects a list.
+
 ## [0.2.0] - 2026-12-11
 
 Requires `laravel-rust` 0.3 (was 0.2).

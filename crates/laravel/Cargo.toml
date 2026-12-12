@@ -24,7 +24,7 @@ mx = ["laravel-rust-disposable-domains-core/hickory"]
 [dependencies]
 futures-util = { version = "0.3", default-features = false, features = ["std"] }
 laravel-rust = { version = "0.3", default-features = false }
-laravel-rust-disposable-domains-core = { path = "../core", version = "0.2.0", default-features = false }
+laravel-rust-disposable-domains-core = { path = "../core", version = "0.2.1", default-features = false }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["raw_value"] }
 tokio = { version = "1", default-features = false, features = ["time"] }

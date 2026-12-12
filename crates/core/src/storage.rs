@@ -304,6 +304,7 @@ fn write_from(
         };
         let written = (|| {
             if let Some(modified) = modified {
+                // This goes through the same path-bearing write error and cleanup as rename.
                 file.set_modified(modified)?;
             }
             let metadata = file.metadata()?;

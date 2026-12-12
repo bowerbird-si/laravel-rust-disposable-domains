@@ -87,8 +87,8 @@ effect. Nothing is ever written over a list that is as new, and writers hold a l
 while they write the stamp and then the list, so that no reader meets one list with the other's stamp.
 A publication that stops halfway leaves a stamp ahead of its list, which the next look forgets and
 repairs; it never leaves a newer list behind an older stamp. A cache store without locks cannot keep
-two writers apart: there, two writers can still interleave, and the next server that has the newer
-list stored puts it back.
+two writers apart. They can interleave the two writes and leave one list with the other's stamp.
+The next writer repairs the pair, and a server with a newer stored list can republish it.
 
 A publication that cannot get the lock within two seconds is not written: `disposable:update` then
 says that the cache was not refreshed and exits with status 1, and `publish()` returns an error. A
@@ -110,7 +110,7 @@ A server that shares neither a cache store nor a disk with the others needs its 
 
 | To | Call |
 | --- | --- |
-| Load the list again as at startup | `reload()` |
+| Load the storage file’s list whatever its age, then apply a newer cached list if present | `reload()` |
 | Look for a newer list now, as the tick does | `refresh(&domains, &config)` |
 | Put a list in the cache, as the command does | `publish(domains)` |
 | Delete the storage file | `flush_storage()` |

@@ -30,12 +30,21 @@ impl Fetcher for LaravelFetcher {
         let url = request.source().as_str().to_owned();
         let (max_bytes, timeout) = (request.max_bytes(), request.timeout());
         let shown = request.source().redacted();
-        Box::pin(async move {
-            match tokio::time::timeout(timeout, download(&url, &shown, max_bytes, timeout)).await {
-                Ok(result) => result,
-                Err(_) => Err(FetchError::Timeout { url: shown }),
-            }
-        })
+        Box::pin(async move { download_with_deadline(&url, &shown, max_bytes, timeout).await })
+    }
+}
+
+async fn download_with_deadline(
+    url: &str,
+    shown: &str,
+    max_bytes: usize,
+    timeout: Duration,
+) -> Result<Vec<u8>, FetchError> {
+    match tokio::time::timeout(timeout, download(url, shown, max_bytes, timeout)).await {
+        Ok(result) => result,
+        Err(_) => Err(FetchError::Timeout {
+            url: shown.to_owned(),
+        }),
     }
 }
 
@@ -85,4 +94,71 @@ fn transport(url: &str, shown: &str, error: impl std::fmt::Display) -> FetchErro
         shown.to_owned(),
         std::io::Error::other(error.to_string().replace(url, shown)),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used, clippy::expect_used)]
+
+    use super::*;
+    use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+    use tokio::net::TcpListener;
+
+    async fn fetch_from_loopback(reply: &str, stalled: bool) -> (String, FetchError) {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let shown = format!("http://{}/list", listener.local_addr().unwrap());
+        let url = format!("{shown}?token=synthetic-secret");
+        let serve = async {
+            let (socket, _) = listener.accept().await.unwrap();
+            let mut socket = BufReader::new(socket);
+            let mut line = String::new();
+            socket.read_line(&mut line).await.unwrap();
+            assert!(
+                line.starts_with("GET /list?token=synthetic-secret HTTP/"),
+                "{line}"
+            );
+            loop {
+                line.clear();
+                assert_ne!(socket.read_line(&mut line).await.unwrap(), 0);
+                if line == "\r\n" {
+                    break;
+                }
+            }
+            socket.get_mut().write_all(reply.as_bytes()).await.unwrap();
+            if stalled {
+                // Keep the response incomplete until the client gives up and closes the socket.
+                line.clear();
+                assert_eq!(socket.read_line(&mut line).await.unwrap(), 0);
+            }
+        };
+        let fetch = download_with_deadline(&url, &shown, 1024, Duration::from_secs(1));
+        let (_, result) = tokio::time::timeout(Duration::from_secs(5), async { tokio::join!(serve, fetch) })
+            .await
+            .expect("loopback exchange finished");
+        (shown, result.expect_err("the response must be rejected"))
+    }
+
+    #[laravel::test]
+    async fn loopback_redirect_stalled_body_and_broken_stream() {
+        let app = laravel::Application::configure()
+            .for_testing(env!("CARGO_MANIFEST_DIR"))
+            .create();
+        app.scope(|| async {
+            let (shown, error) = fetch_from_loopback(
+                "HTTP/1.1 302 Found\r\nLocation: /elsewhere\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                false,
+            )
+            .await;
+            assert!(matches!(error, FetchError::Status { url, status: 302 } if url == shown));
+
+            let partial = "HTTP/1.1 200 OK\r\nContent-Length: 50\r\nConnection: close\r\n\r\n[";
+            let (shown, error) = fetch_from_loopback(partial, true).await;
+            assert!(matches!(&error, FetchError::Timeout { url } if url == &shown), "{error}");
+
+            let (shown, error) = fetch_from_loopback(partial, false).await;
+            assert!(matches!(&error, FetchError::Transport { url, .. } if url == &shown), "{error}");
+            assert!(!error.to_string().contains("synthetic-secret"));
+        })
+        .await;
+    }
 }

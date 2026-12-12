@@ -164,7 +164,8 @@ async fn an_address_whose_domain_the_service_cannot_read_is_rejected_not_passed(
         .assert_invalid_messages(&[("email", "Disposable email addresses are not allowed.")]);
     // The second is too long for the service to read as a name. The rule never passes an address
     // it cannot judge: it fails with the `email` rule's message.
-    let beyond = format!("someone@yopmail\u{ad}.com{}", "\u{ad}".repeat(3000));
+    let beyond = format!("a@yopmail\u{ad}.com{}", "\u{ad}".repeat(2042));
+    assert_eq!(beyond.rsplit_once('@').unwrap().1.len(), 4097);
     app.post("/signup")
         .json(json!({ "email": beyond }))
         .await

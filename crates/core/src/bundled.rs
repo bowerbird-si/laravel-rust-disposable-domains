@@ -134,7 +134,29 @@ mod tests {
     #[test]
     fn the_licence_of_the_list_is_shipped_with_it() {
         const LICENCE: &str = include_str!("../data/LICENSE-disposable-email-domains.txt");
-        const NOTICE: &str = include_str!("../../../NOTICE");
+        const NOTICE: &str = include_str!("../NOTICE");
+
+        let output = std::process::Command::new(env!("CARGO"))
+            .args(["package", "--list", "--offline", "--allow-dirty"])
+            .current_dir(env!("CARGO_MANIFEST_DIR"))
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let files = String::from_utf8(output.stdout).unwrap();
+        for path in [
+            "NOTICE",
+            "data/LICENSE-disposable-email-domains.txt",
+            "data/domains.json.gz",
+        ] {
+            assert!(
+                files.lines().any(|file| file == path),
+                "{path} is missing from the package"
+            );
+        }
 
         assert!(LICENCE.starts_with("MIT License\n\nCopyright (c) 2017 Andrei Simionescu\n"));
         assert!(

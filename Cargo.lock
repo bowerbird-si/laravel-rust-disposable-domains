@@ -1865,7 +1865,7 @@ dependencies = [
 
 [[package]]
 name = "laravel-rust-disposable-domains"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "futures-util",
  "laravel-rust",
@@ -1878,7 +1878,7 @@ dependencies = [
 
 [[package]]
 name = "laravel-rust-disposable-domains-core"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "flate2",
  "hickory-resolver",

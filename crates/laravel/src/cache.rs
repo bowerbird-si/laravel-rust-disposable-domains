@@ -7,7 +7,8 @@
 //! a running application can tell whether there is a newer list without reading the whole list.
 //! A writer holds a lock while it writes both keys, so that no reader meets one list with the
 //! other's stamp. A reader that meets an invalid publication forgets it, but only while it still
-//! looks the same.
+//! looks the same. Without locks, two writers can interleave the stamp and list;
+//! the next writer can repair the pair.
 
 use std::time::Duration;
 

@@ -103,11 +103,9 @@ const INVALID_EMAIL: &str = "The :attribute field must be a valid email address.
 
 impl ValidationRule for Indisposable {
     async fn validate(&self, field: &Field<'_>) -> Result<(), RuleError> {
-        // A value too long to hold a name the service can read is no email address, and is
-        // refused before the framework reads its domain: an address is at most 64 characters, an
-        // `@`, and the domain.
+        // Bound the domain before the framework's email rule runs IDNA on it.
         let text = field.value.and_then(|value| value.as_str());
-        if text.is_some_and(|value| value.len() > MAX_DOMAIN_INPUT + 65) {
+        if text.is_some_and(address_is_oversized) {
             return Err(field.reject(INVALID_EMAIL));
         }
         // PHP runs Laravel's `email` rule first and shows its message.
@@ -128,5 +126,22 @@ impl ValidationRule for Indisposable {
             return Err(field.reject(self.message.unwrap_or(Self::MESSAGE)));
         }
         Ok(())
+    }
+}
+
+fn address_is_oversized(value: &str) -> bool {
+    value.len() > MAX_DOMAIN_INPUT + 65
+        || email_domain(value).is_some_and(|domain| domain.len() > MAX_DOMAIN_INPUT)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{MAX_DOMAIN_INPUT, address_is_oversized};
+
+    #[test]
+    fn checks_the_domain_after_the_last_at_before_email_validation() {
+        let domain = format!("{}.org", "a".repeat(MAX_DOMAIN_INPUT - 4));
+        assert!(!address_is_oversized(&format!(r#""a@b"@{domain}"#)));
+        assert!(address_is_oversized(&format!("a@{domain}a")));
     }
 }

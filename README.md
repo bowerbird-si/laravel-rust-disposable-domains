@@ -249,7 +249,7 @@ The port adds `DISPOSABLE_EMAIL_BLACKLIST`, `DISPOSABLE_EMAIL_CACHE_TTL` (in min
 <!-- /kit:compatibility -->
 
 <!-- kit:counts -->
-146 tests · 106 PHP fixtures · 2 fuzz targets (counted by `kit readme`)
+148 tests · 106 PHP fixtures · 2 fuzz targets (counted by `kit readme`)
 <!-- /kit:counts -->
 
 <!-- kit:related -->

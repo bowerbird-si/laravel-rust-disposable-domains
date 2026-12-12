@@ -1016,6 +1016,7 @@ async fn run_command(id: &str, input: &Value, expected: &Value) -> Result<(), St
         // PHP fails inside the command ("Source URLs should be defined in an array"); the port refuses to boot.
         return Ok(());
     }
+    let active_before = set_of(&app.resolve::<DisposableDomains>().await);
     let run = app.command("disposable:update").await;
     let requests = fetcher.requests.lock().unwrap().clone();
     let active = set_of(&app.resolve::<DisposableDomains>().await);
@@ -1092,6 +1093,9 @@ async fn run_command(id: &str, input: &Value, expected: &Value) -> Result<(), St
             if port.storage.as_ref() != Some(&set(&["keep.example".to_owned()])) {
                 differs!(fails, "{id}: the stored list changed: {:?}", port.storage);
             }
+            if port.active != active_before {
+                differs!(fails, "{id}: the list in effect changed after the fetch failed");
+            }
         }
         "command-update-empty-sources-no-legacy" => {
             // PHP stores an empty list, after which every address passes; the port refuses.
@@ -1138,6 +1142,9 @@ async fn run_command(id: &str, input: &Value, expected: &Value) -> Result<(), St
                     port.exit_code,
                     port.storage
                 );
+            }
+            if port.active != active_before {
+                differs!(fails, "{id}: the list in effect changed after the write failed");
             }
             // PHP has its own line for it; the port prints the storage error.
             if !strings(&expected["output_lines"])
