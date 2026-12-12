@@ -110,7 +110,7 @@ A server that shares neither a cache store nor a disk with the others needs its 
 
 | To | Call |
 | --- | --- |
-| Load the storage file’s list whatever its age, then apply a newer cached list if present | `reload()` |
+| Load the storage file’s list whatever its age (falling back to the bundled list if absent), then apply a newer cached list if present | `reload()` |
 | Look for a newer list now, as the tick does | `refresh(&domains, &config)` |
 | Put a list in the cache, as the command does | `publish(domains)` |
 | Delete the storage file | `flush_storage()` |

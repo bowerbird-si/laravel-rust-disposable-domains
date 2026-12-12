@@ -40,7 +40,17 @@ async fn download_with_deadline(
     max_bytes: usize,
     timeout: Duration,
 ) -> Result<Vec<u8>, FetchError> {
-    match tokio::time::timeout(timeout, download(url, shown, max_bytes, timeout)).await {
+    download_with_timeouts(url, shown, max_bytes, timeout, timeout).await
+}
+
+async fn download_with_timeouts(
+    url: &str,
+    shown: &str,
+    max_bytes: usize,
+    total: Duration,
+    idle: Duration,
+) -> Result<Vec<u8>, FetchError> {
+    match tokio::time::timeout(total, download(url, shown, max_bytes, idle)).await {
         Ok(result) => result,
         Err(_) => Err(FetchError::Timeout {
             url: shown.to_owned(),
@@ -131,7 +141,13 @@ mod tests {
                 assert_eq!(socket.read_line(&mut line).await.unwrap(), 0);
             }
         };
-        let fetch = download_with_deadline(&url, &shown, 1024, Duration::from_secs(1));
+        let fetch = download_with_timeouts(
+            &url,
+            &shown,
+            1024,
+            Duration::from_millis(200),
+            Duration::from_secs(2),
+        );
         let (_, result) = tokio::time::timeout(Duration::from_secs(5), async { tokio::join!(serve, fetch) })
             .await
             .expect("loopback exchange finished");
