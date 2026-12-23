@@ -1,7 +1,7 @@
 # laravel-rust-disposable-domains
 
 <!-- kit:badges -->
-[![CI](https://img.shields.io/github/actions/workflow/status/bowerbird-si/laravel-rust-disposable-domains/ci.yml?branch=main&style=flat&logo=githubactions&logoColor=white&label=CI)](https://github.com/bowerbird-si/laravel-rust-disposable-domains/actions/workflows/ci.yml) [![status: alpha](https://img.shields.io/badge/status-alpha-orange?style=flat)](#status-and-licence) [![crates.io](https://img.shields.io/crates/v/laravel-rust-disposable-domains?style=flat&logo=rust&label=crates.io)](https://crates.io/crates/laravel-rust-disposable-domains) [![docs.rs](https://img.shields.io/docsrs/laravel-rust-disposable-domains?style=flat&logo=docsdotrs&label=docs.rs)](https://docs.rs/laravel-rust-disposable-domains) [![PHP parity: full](https://img.shields.io/badge/parity-full%20%C2%B7%20106%20fixtures-brightgreen?style=flat&logo=php)](#php-parity) [![MSRV 1.99](https://img.shields.io/badge/MSRV-1.99-blue?style=flat&logo=rust)](#compatibility) [![unsafe forbidden](https://img.shields.io/badge/unsafe-forbidden-brightgreen?style=flat&logo=rust)](https://github.com/bowerbird-si/laravel-rust-disposable-domains/blob/main/crates/laravel/src/lib.rs)
+[![CI](https://img.shields.io/github/actions/workflow/status/bowerbird-si/laravel-rust-disposable-domains/ci.yml?branch=main&style=flat&logo=githubactions&logoColor=white&label=CI)](https://github.com/bowerbird-si/laravel-rust-disposable-domains/actions/workflows/ci.yml) [![status: alpha](https://img.shields.io/badge/status-alpha-orange?style=flat)](#status-and-licence) [![crates.io](https://img.shields.io/crates/v/laravel-rust-disposable-domains?style=flat&logo=rust&label=crates.io)](https://crates.io/crates/laravel-rust-disposable-domains) [![docs.rs](https://img.shields.io/docsrs/laravel-rust-disposable-domains?style=flat&logo=docsdotrs&label=docs.rs)](https://docs.rs/laravel-rust-disposable-domains) [![PHP parity: full](https://img.shields.io/badge/parity-full%20%C2%B7%20106%20fixtures-brightgreen?style=flat&logo=php)](#php-parity) [![MSRV 1.99](https://img.shields.io/badge/MSRV-1.99-blue?style=flat&logo=rust)](#compatibility) [![unsafe forbidden](https://img.shields.io/badge/unsafe-forbidden-brightgreen?style=flat&logo=rust)](https://github.com/bowerbird-si/laravel-rust-disposable-domains/blob/main/crates/laravel/src/lib.rs) [![Discord](https://img.shields.io/badge/community-Discord-5865F2?style=flat&logo=discord)](https://bowerbird.si/community)
 <!-- /kit:badges -->
 
 Rust port of [`propaganistas/laravel-disposable-email`](https://github.com/Propaganistas/Laravel-Disposable-Email): rejects email addresses on disposable email services, for Laravel for Rust. The domain list ships with the package, and `disposable:update` refreshes it without a new release. There is a whitelist, a blacklist and an optional check of the address's mail exchangers. It is tested against fixtures that the PHP package generates, and gives the same answers except for the differences listed below.
@@ -12,7 +12,7 @@ Add the crate:
 
 ```toml
 [dependencies]
-laravel-rust-disposable-domains = "0.3"
+laravel-rust-disposable-domains = "0.4"
 ```
 
 Register the service provider and put the rule on a field. This is the program in
@@ -245,7 +245,7 @@ The port adds `DISPOSABLE_EMAIL_BLACKLIST`, `DISPOSABLE_EMAIL_CACHE_TTL` (in min
 | Crate | Framework | Lowest supported | Latest tested | MSRV |
 | --- | --- | --- | --- | --- |
 | `laravel-rust-disposable-domains-core` | none | — | — | 1.99 |
-| `laravel-rust-disposable-domains` | `laravel-rust` 0.4 | 0.4.0 | 0.4.0 | 1.99 |
+| `laravel-rust-disposable-domains` | `laravel-rust` 0.5 | 0.5.0 | 0.5.0 | 1.99 |
 <!-- /kit:compatibility -->
 
 <!-- kit:counts -->
